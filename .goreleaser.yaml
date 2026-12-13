@@ -27,6 +27,11 @@ archives:
       - src: README.md
         info: *commit_time
 
+# One SPDX SBOM per archive, made with syft. The SBOMs are listed in
+# checksums.txt, so the cosign signature below covers them too.
+sboms:
+  - artifacts: archive
+
 checksum:
   name_template: checksums.txt
   algorithm: sha256

@@ -12,7 +12,7 @@ go install github.com/ngdmquannn/configupdater/cmd/configupdater@develop
 
 ### Verify a release download
 
-Each release has a `checksums.txt` file with the SHA-256 of every archive, signed with a keyless [cosign](https://docs.sigstore.dev/) signature from the release workflow. Download the archive, `checksums.txt` and `checksums.txt.sigstore.json`, then check the signature and the archive:
+Each release has a `checksums.txt` file with the SHA-256 of every archive and of its SPDX SBOM (`<archive>.sbom.json`), signed with a keyless [cosign](https://docs.sigstore.dev/) signature from the release workflow. Download the archive, `checksums.txt` and `checksums.txt.sigstore.json`, then check the signature and the archive:
 
 ```sh
 cosign verify-blob checksums.txt \
