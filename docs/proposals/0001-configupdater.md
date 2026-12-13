@@ -156,6 +156,199 @@ repository and resumes once a fixed configuration has been published.
 | Oversized or malicious input breaks the controller or the GitOps engine | Strict size limits, YAML 1.2 parsing with aliases rejected, control and bidirectional characters rejected. |
 | Text from developers is used to inject pull request commands | Pull request title and description contain only controller-generated text. |
 
+## Design Details
+
+### Overview
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Dev as Developer
+    participant CI
+    participant Reg as OCI registry
+    participant CU as configupdater
+    participant Git as GitOps repository
+    actor Ops as Platform team
+    participant GE as GitOps engine
+
+    Dev->>CI: commit app-config.yaml (and/or code)
+    opt code changed
+        CI->>CI: configupdater lint (app-config vs new flag schema)
+        CI->>Reg: push image
+        CI->>Reg: attach flag schema (referrer)
+    end
+    CI->>Reg: push app-config:<env>-<seq>-<sha>
+    loop every interval
+        CU->>Reg: newest config tag, schema of deployed image
+        CU->>CU: render, validate, schema check
+    end
+    alt validation or schema check fails
+        CU->>CU: write nothing, Ready=False, Event
+    else mode Direct
+        CU->>Git: commit <path>/app-config/
+    else mode PullRequest
+        CU->>Git: push configupdater/<name>, open or update MR
+        Ops->>Git: review and merge
+    end
+    GE->>Git: sync
+    GE->>GE: rolling update
+```
+
+### AppConfig file format
+
+`app-config.yaml` lives at the root of the application repository. It is a file
+format read by the controller, not a cluster resource.
+
+```yaml
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: AppConfig
+workloads:                    # keyed by container name
+  server:
+    flags:
+      ARENA_LOADTEST: "off"
+      ARENA_MATCH_TIMEOUT_MS: "3000"
+    passthrough:
+      - ARENA_PAYMENT_KEY
+overrides:                    # keyed by spec.environment
+  prod:
+    server:
+      flags:
+        ARENA_MATCH_TIMEOUT_MS: "5000"
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `workloads` | map[string]WorkloadConfig | Defaults for every environment. |
+| `overrides` | map[string]map[string]WorkloadConfig | Per-environment values, merged key by key over `workloads`. |
+
+**WorkloadConfig**
+
+| Field | Type | Description |
+|---|---|---|
+| `flags` | map[string]scalar | Rendered according to the workload's `render` settings in the `ConfigUpdater`. |
+| `env` | map[string]scalar | Added to the container's `env`. Add-only. |
+| `passthrough` | []string | Names whose values already exist in the pod environment (typically from `envFrom` a secret). Rendered like a flag whose value is `$(NAME)`. |
+
+Values are scalars. They are rendered from their source text, so `"on"`, `on`
+and `"5000"` render as `on`, `on` and `5000`. The file is parsed as YAML 1.2,
+which means `on`, `yes` and `no` stay strings. Rendered arguments are sorted by
+name so that output is stable.
+
+### ConfigUpdater API
+
+`ConfigUpdater` is a namespaced resource in
+`configupdater.ngdmquannn.github.io/v1alpha1`. The controller only watches its
+own namespace (`configupdater-system` by default).
+
+```yaml
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: ConfigUpdater
+metadata:
+  name: arena-dev
+  namespace: configupdater-system
+spec:
+  source:
+    repository: registry.example.com/game/arena-config
+    tagPattern: '^dev-(?P<seq>[0-9]+)-(?P<rev>[0-9a-f]{8})$'
+    credentials:
+      secretRef:
+        name: registry-pull
+  environment: dev
+  writeBack:
+    repository: https://git.example.com/game/arena-gitops.git
+    branch: dev
+    mode: Direct
+    credentials:
+      secretRef:
+        name: arena-gitops-write
+  policy:
+    allowFlags: ["ARENA_*"]
+    denyFlags: ["ARENA_SHARD_ID"]
+    allowPassthrough: ["ARENA_PAYMENT_KEY", "ARENA_SHARD_ID"]
+  targets:
+    - path: "shard-*"
+      workloads:
+        - kind: Deployment
+          nameSelector: "shard-*"
+          container: server
+          render:
+            as: Args
+            argTemplate: ["--var", "{name}={value}"]
+          schemaCheck: Warn
+  interval: 2m
+```
+
+#### Spec
+
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `source.repository` | string | yes | | OCI repository holding the AppConfig artifacts. Its host MUST be in the controller's `allowedRegistries`. |
+| `source.tagPattern` | string (RE2) | yes | | Tags that do not match are ignored. MUST contain a numeric named group `seq`; the tag with the highest `seq` wins. |
+| `source.credentials.secretRef.name` | string | no | | Registry credentials in the controller namespace. |
+| `environment` | string | yes | | Selects `overrides.<environment>`. |
+| `writeBack.repository` | string | yes | | GitOps repository. Its host MUST be in `allowedGitHosts`. |
+| `writeBack.branch` | string | yes | | Target branch. |
+| `writeBack.mode` | `Direct` \| `PullRequest` | yes | | Branches matching the controller's `protectedBranches` always use `PullRequest`, regardless of this field. |
+| `writeBack.pullRequest.provider` | `GitLab` | when `PullRequest` | | `GitHub` is planned. |
+| `writeBack.pullRequest.labels` | []string | no | | Labels for the merge request. |
+| `writeBack.credentials.secretRef.name` | string | yes | | Git credentials. The Secret MUST carry the scoping annotations described in [Controller guardrails](#controller-guardrails). |
+| `policy.allowFlags` / `denyFlags` | []glob | allow required if any flag is set | | Flag names. Deny wins over allow. |
+| `policy.allowEnv` / `denyEnv` | []glob | allow required if any env is set | | Env names, matched case-insensitively. |
+| `policy.allowPassthrough` | []glob | no | empty | Names that may be emitted as `NAME=$(NAME)`. Empty means passthrough is disabled. |
+| `targets[].path` | string (glob) | yes | | Directory in the GitOps repository, relative to its root. Each matching directory is handled as its own target, so new directories are picked up automatically. |
+| `targets[].workloads[].kind` | `Deployment` \| `StatefulSet` \| `DaemonSet` \| `Rollout` | yes | | `Rollout` is the Argo Rollouts kind. |
+| `targets[].workloads[].name` / `nameSelector` | string / glob | exactly one | | Workload selection within the target. |
+| `targets[].workloads[].container` | string | yes | | Container name; also the key in `AppConfig.workloads`. |
+| `targets[].workloads[].render.as` | `Args` \| `Env` | no | `Args` | `Args`: each flag is appended to the container arguments using `argTemplate`. `Env`: flags become env entries and are validated as env names (`allowEnv`/`denyEnv` and the env rules). |
+| `targets[].workloads[].render.argTemplate` | []string | no | `["--{name}={value}"]` | Tokens emitted per flag, in order. `{name}` and `{value}` MUST each appear exactly once across the tokens. See the table below. |
+| `targets[].workloads[].schemaCheck` | `Enforce` \| `Warn` \| `Off` | no | `Enforce` | See [Reconciliation](#reconciliation). |
+| `interval` | duration | no | `2m` | Reconcile period. |
+| `suspend` | bool | no | `false` | Stop writing; keep updating status. |
+
+Secret references have no namespace field: Secrets are always read from the
+controller namespace.
+
+Common `argTemplate` values:
+
+| Convention | `argTemplate` | Rendered |
+|---|---|---|
+| GNU style (default) | `["--{name}={value}"]` | `--cart-ttl=30m` |
+| Go `flag` package (also accepts the default) | `["-{name}={value}"]` | `-cart-ttl=30m` |
+| JVM system properties | `["-D{name}={value}"]` | `-Dcart.ttl=30m` |
+| Repeated key/value option | `["--var", "{name}={value}"]` | `--var`, `ARENA_ENV=dev` |
+
+The template is set by the platform team in the `ConfigUpdater`, never by the
+`AppConfig`, and is also used to recognise flags that already exist in the base
+arguments.
+
+#### Status
+
+| Field | Type | Description |
+|---|---|---|
+| `observedGeneration` | int64 | Last generation processed. |
+| `conditions` | []metav1.Condition | See below. |
+| `desiredConfig` | `{tag, digest}` | Newest valid artifact. |
+| `appliedConfig` | `{tag, digest}` | Artifact currently rendered on the target branch. |
+| `lastCommit` | string | Last commit written by the controller. |
+| `pullRequest` | `{url, branch}` | Open merge request, if any. |
+| `lastReconcileTime` | metav1.Time | |
+
+The controller sets a single `Ready` condition, in the style of Flux:
+
+| Status | Reason | Meaning |
+|---|---|---|
+| True | `Succeeded` | Target branch matches `desiredConfig`. |
+| False | `PullRequestPending` | A merge request with `desiredConfig` is open. |
+| False | `Suspended` | `spec.suspend` is true. |
+| False | `SchemaMismatch` | The configuration uses flags or env names the deployed image does not declare. |
+| False | `SchemaNotFound` / `SchemaAmbiguous` | No flag schema, or more than one, is attached to the deployed image. |
+| False | `PolicyViolation` | A [validation rule](#validation-rules) or policy entry rejected the configuration. |
+| False | `GuardrailViolation` | The CR asks for something the controller guardrails forbid. |
+| False | `SourceError` / `RenderError` / `GitError` | Registry, rendering or Git failure. |
+
+Every transition to a failing reason also emits an Event whose message names
+the workload and the offending key.
+
 ## Drawbacks
 
 - The controller generates Kustomize patches and has to resolve container
