@@ -105,8 +105,11 @@ this from a *flag schema* that CI attaches to the image as an OCI referrer.
   rolling restart.
 - **Secret values.** Secrets stay in the existing secret store. ConfigUpdater
   can reference a secret by name (see `passthrough`) but never handles a value.
-- Webhooks, a UI, multi-cluster fan-out. Signature verification and GitHub pull
-  requests are planned for later releases (see
+- Deployment targets outside Kubernetes, such as Docker Compose. Without a
+  GitOps engine there is nothing to sync a write-back commit, so the model
+  does not carry over.
+- Webhooks, a UI, multi-cluster fan-out. Signature verification, GitHub pull
+  requests and Helm values write-back are planned for later releases (see
   [Graduation Criteria](#graduation-criteria)).
 
 ## Proposal
@@ -468,6 +471,9 @@ any coordination with the image updater.
   Kustomize `Component`: a `kustomization.yaml` plus one JSON 6902 patch per
   workload. The platform team enables it once per overlay with
   `components: [app-config]`.
+- Writing a Component is one implementation of an internal write-back
+  interface. Writing to Helm values files, planned for `v1beta1`, will be a
+  second one; the reconciliation and validation steps stay the same.
 - Each patch starts with a `test` operation that pins the container name at
   the resolved index, followed by `add` operations that append to `args` or
   `env` (creating the list first when the base has none). If someone reorders
@@ -661,7 +667,8 @@ each image.
   image, Helm chart and `install.yaml` published; used on at least one real
   project.
 - **v1beta1**: cosign verification of configuration artifacts; GitHub pull
-  requests; metrics and e2e tests in CI; API changes from v1alpha1 come with
+  requests; write-back to Helm values files for charts deployed by Argo CD or
+  Flux; metrics and e2e tests in CI; API changes from v1alpha1 come with
   conversion.
 - **v1**: no breaking API changes for two minor releases; operational
   documentation for suspend, roll-forward and migration.
@@ -672,7 +679,8 @@ each image.
   indices, which is more machinery than letting the application read a file.
 - Every flag change restarts pods.
 - Projects need CI changes: publish, attach a schema, lint.
-- Kustomize only. Helm-based deployments are not covered.
+- Kustomize only in `v1alpha1`. Helm-based deployments have to wait for the
+  Helm values target in `v1beta1`.
 
 ## Alternatives
 
