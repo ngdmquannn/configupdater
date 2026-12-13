@@ -8,8 +8,15 @@ const (
 	Kind       = "AppConfig"
 )
 
-// MaxSize is the largest app-config.yaml accepted, in bytes.
-const MaxSize = 64 << 10
+// Limits on one app-config.yaml. MaxSize and MaxEntries come from the
+// proposal; the workload and environment caps bound the cost of checking
+// every merged environment.
+const (
+	MaxSize         = 64 << 10 // bytes
+	MaxEntries      = 64       // flags, env and passthrough per workload
+	MaxWorkloads    = 64
+	MaxEnvironments = 64
+)
 
 // AppConfig is a parsed app-config.yaml.
 type AppConfig struct {
