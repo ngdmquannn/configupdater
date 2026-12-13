@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 
 	"github.com/ngdmquannn/configupdater/api/v1alpha1"
@@ -120,6 +121,9 @@ func checkJobs(stdout, stderr io.Writer, gitops string, h component.Header, jobs
 // are added to problems, keyed by the file or directory they belong to.
 func planJobs(cu *v1alpha1.ConfigUpdater, merged map[string]appconfig.WorkloadConfig, gitops string, problems map[string][]validate.Violation) ([]renderJob, error) {
 	byDir := map[string][]component.Patch{}
+	// Overlapping targets or selectors can pick the same container twice.
+	// An identical patch is kept once; a different one is a problem.
+	patchFor := map[string]map[string]component.Patch{}
 	for _, t := range cu.Spec.Targets {
 		dirs, err := manifest.Targets(gitops, t.Path)
 		if err != nil {
@@ -134,6 +138,7 @@ func planJobs(cu *v1alpha1.ConfigUpdater, merged map[string]appconfig.WorkloadCo
 			// a container removed from the AppConfig loses its old patch.
 			if _, ok := byDir[dir]; !ok {
 				byDir[dir] = []component.Patch{}
+				patchFor[dir] = map[string]component.Patch{}
 			}
 			for _, w := range t.Workloads {
 				wc, ok := merged[w.Container]
@@ -153,8 +158,16 @@ func planJobs(cu *v1alpha1.ConfigUpdater, merged map[string]appconfig.WorkloadCo
 					argNames = append(slices.Collect(maps.Keys(wc.Flags)), wc.Passthrough...)
 				}
 				for _, c := range containers {
-					problems[dir] = append(problems[dir], manifest.Conflicts(c, w.Render.ArgTemplate, argNames, out)...)
-					byDir[dir] = append(byDir[dir], component.Patch{Workload: c, Container: w.Container, Out: out})
+					p := component.Patch{Workload: c, Container: w.Container, Out: out}
+					switch prev, seen := patchFor[dir][p.FileName()]; {
+					case !seen:
+						patchFor[dir][p.FileName()] = p
+						problems[dir] = append(problems[dir], manifest.Conflicts(c, w.Render.ArgTemplate, argNames, out)...)
+						byDir[dir] = append(byDir[dir], p)
+					case !reflect.DeepEqual(prev, p):
+						problems[dir] = append(problems[dir], validate.Violation{Workload: c.Name, Key: w.Container, Rule: validate.RuleDuplicate,
+							Message: "workload and container selected more than once with different render settings, or two workloads share a name"})
+					}
 				}
 			}
 		}

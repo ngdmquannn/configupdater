@@ -169,3 +169,44 @@ func TestRenderClearsAContainerNoLongerConfigured(t *testing.T) {
 		t.Errorf("kustomization.yaml should list no patches: %q %v", k, err)
 	}
 }
+
+func TestRenderMergesOverlappingTargets(t *testing.T) {
+	gitops := copyExample(t)
+	data, err := os.ReadFile(exampleConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlap := strings.Replace(string(data), "  targets:\n", "  targets:\n    - path: shard-1\n      workloads:\n        - {kind: Deployment, name: shard-1, container: server, render: {argTemplate: [\"--var\", \"{name}={value}\"]}}\n", 1)
+	cfg := filepath.Join(t.TempDir(), "configupdater.yaml")
+	if err := os.WriteFile(cfg, []byte(overlap), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, stderr := runCmd(t, "render", "--config", cfg, "--gitops", gitops, exampleAppConfig); code != exitOK {
+		t.Fatalf("exit %d\n%s%s", code, stdout, stderr)
+	}
+	k, _ := os.ReadFile(filepath.Join(gitops, "shard-1", "app-config", "kustomization.yaml"))
+	patch, _ := os.ReadFile(filepath.Join(gitops, "shard-1", "app-config", "shard-1.server.patch.yaml"))
+	if n := strings.Count(string(k), "- path:"); n != 1 {
+		t.Errorf("kustomization.yaml lists %d patches, want 1:\n%s", n, k)
+	}
+	if n := strings.Count(string(patch), "ARENA_ENV=dev"); n != 1 {
+		t.Errorf("ARENA_ENV appears %d times, want 1", n)
+	}
+}
+
+func TestRenderRejectsDifferentRendersForOneWorkload(t *testing.T) {
+	gitops := copyExample(t)
+	data, err := os.ReadFile(exampleConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clash := strings.Replace(string(data), "  targets:\n", "  targets:\n    - path: shard-1\n      workloads:\n        - {kind: Deployment, name: shard-1, container: server}\n", 1)
+	cfg := filepath.Join(t.TempDir(), "configupdater.yaml")
+	if err := os.WriteFile(cfg, []byte(clash), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, _ := runCmd(t, "render", "--config", cfg, "--gitops", gitops, exampleAppConfig)
+	if code != exitViolations || !strings.Contains(stdout, "selected more than once with different render settings") {
+		t.Fatalf("exit %d, stdout %q; want the clash reported", code, stdout)
+	}
+}

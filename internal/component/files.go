@@ -34,6 +34,11 @@ type Patch struct {
 	Out       render.Output
 }
 
+// FileName is the patch file for p: <workload>.<container>.patch.yaml.
+func (p Patch) FileName() string {
+	return p.Workload.Name + "." + p.Container + ".patch.yaml"
+}
+
 type op struct {
 	Op    string `json:"op"`
 	Path  string `json:"path"`
@@ -68,7 +73,7 @@ func files(h Header, patches []Patch) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	k := kustomization{APIVersion: "kustomize.config.k8s.io/v1alpha1", Kind: "Component", Patches: []patchRef{}}
 	for _, p := range patches {
-		name := p.Workload.Name + "." + p.Container + ".patch.yaml"
+		name := p.FileName()
 		data, err := yaml.Marshal(operations(p))
 		if err != nil {
 			return nil, err
