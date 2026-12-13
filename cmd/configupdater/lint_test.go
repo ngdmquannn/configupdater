@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -113,4 +114,30 @@ func TestLintHelp(t *testing.T) {
 	if code != exitOK || !strings.Contains(stderr, "usage: configupdater lint") {
 		t.Fatalf("exit %d, stderr %q; want 0 and the usage text", code, stderr)
 	}
+}
+
+func TestLintOversizeIsAProblem(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "big.yaml")
+	if err := os.WriteFile(path, []byte(strings.Repeat("#", 65<<10)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, _ := runCmd(t, "lint", path)
+	if code != exitViolations || !strings.Contains(stdout, "64 KiB") {
+		t.Fatalf("exit %d, stdout %q; want 1 and the size limit", code, stdout)
+	}
+}
+
+func TestLintEnvironmentWithoutOverridesWarns(t *testing.T) {
+	code, _, stderr := runCmd(t, "lint", "--environment", "prdo", "testdata/clean.yaml")
+	if code != exitOK || !strings.Contains(stderr, `no overrides for "prdo"`) {
+		t.Fatalf("exit %d, stderr %q; want 0 and a note", code, stderr)
+	}
+}
+
+func TestLintParseErrorOneLinePerProblem(t *testing.T) {
+	code, stdout, _ := runCmd(t, "lint", "testdata/typos.yaml")
+	if code != exitViolations {
+		t.Errorf("exit code = %d, want %d", code, exitViolations)
+	}
+	assertLinePrefixes(t, stdout, []string{"testdata/typos.yaml: line ", "testdata/typos.yaml: line "})
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/ngdmquannn/configupdater/internal/appconfig"
 	"github.com/ngdmquannn/configupdater/internal/flagschema"
@@ -40,19 +41,24 @@ func lint(args []string, stdout, stderr io.Writer) int {
 	}
 	file := fs.Arg(0)
 
-	data, err := readLimited(file)
+	data, err := readLimited(file, appconfig.MaxSize)
 	if err != nil {
 		return usageError(stderr, "%v", err)
 	}
 	cfg, err := appconfig.Parse(data)
 	if err != nil {
-		fmt.Fprintf(stdout, "%s: %v\n", file, err)
+		for _, line := range strings.Split(err.Error(), "\n") {
+			fmt.Fprintf(stdout, "%s: %s\n", file, line)
+		}
 		return exitViolations
 	}
 
 	var envs []string
 	if *environment != "" {
 		envs = []string{*environment}
+		if _, ok := cfg.Overrides[*environment]; !ok {
+			fmt.Fprintf(stderr, "configupdater lint: note: no overrides for %q; checked the defaults only\n", *environment)
+		}
 	}
 	violations := validate.AppConfig(cfg, envs...)
 
@@ -60,7 +66,7 @@ func lint(args []string, stdout, stderr io.Writer) int {
 		if _, ok := cfg.Workloads[*container]; !ok {
 			return usageError(stderr, "container %q is not in workloads", *container)
 		}
-		schemaData, err := readLimited(*schemaPath)
+		schemaData, err := readLimited(*schemaPath, flagschema.MaxSize)
 		if err != nil {
 			return usageError(stderr, "%v", err)
 		}
@@ -89,20 +95,13 @@ func usageError(stderr io.Writer, format string, args ...any) int {
 	return exitUsage
 }
 
-// readLimited reads at most one byte more than appconfig.MaxSize, so the
-// parsers can report an oversized file without reading all of it.
-func readLimited(path string) ([]byte, error) {
+// readLimited reads at most limit+1 bytes, so the parsers can report an
+// oversized file without reading all of it.
+func readLimited(path string, limit int64) ([]byte, error) {
 	f, err := os.Open(path) // #nosec G304 -- the path is the file the user asked to lint
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, appconfig.MaxSize+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > appconfig.MaxSize {
-		return nil, errors.New(path + ": file is larger than the 64 KiB limit")
-	}
-	return data, nil
+	return io.ReadAll(io.LimitReader(f, limit+1))
 }
