@@ -19,7 +19,8 @@ bad()  { printf '  FAIL  %s\n' "$1"; fail=1; }
 prose_files=(README.md CONTRIBUTING.md SECURITY.md docs/*.md docs/proposals/*.md examples/README.md)
 
 echo "YAML"
-if python3 -I - $(git ls-files '*.yaml' '*.yml') <<'EOF'
+if ! python3 -I -c 'import yaml' 2>/dev/null; then warn "PyYAML not installed"
+elif python3 -I - $(git ls-files '*.yaml' '*.yml') <<'EOF'
 import sys, yaml
 for f in sys.argv[1:]:
     list(yaml.safe_load_all(open(f)))
@@ -37,34 +38,52 @@ else bad "$fixture does not build"; fi
 
 echo "Diagrams"
 if command -v d2 >/dev/null; then
+  # Render into an empty directory so a failed render can't pass by
+  # comparing the committed SVGs with themselves.
   tmp=$(mktemp -d)
-  cp -R docs/diagrams docs/assets "$tmp/"
-  (cd "$tmp/diagrams" && ./render.sh >/dev/null 2>&1)
-  stale=0
-  for svg in docs/assets/*.svg; do
-    cmp -s "$svg" "$tmp/assets/$(basename "$svg")" || { bad "$svg is out of date, run docs/diagrams/render.sh"; stale=1; }
-  done
-  [ "$stale" = 0 ] && pass "rendered SVGs match docs/diagrams"
+  cp -R docs/diagrams "$tmp/"
+  mkdir "$tmp/assets"
+  if ! (cd "$tmp/diagrams" && ./render.sh >/dev/null 2>&1); then
+    bad "docs/diagrams/render.sh failed"
+  else
+    stale=0
+    for svg in docs/assets/*.svg; do
+      cmp -s "$svg" "$tmp/assets/$(basename "$svg")" || { bad "$svg is out of date, run docs/diagrams/render.sh"; stale=1; }
+    done
+    [ "$stale" = 0 ] && pass "rendered SVGs match docs/diagrams"
+  fi
   rm -rf "$tmp"
 else warn "d2 not installed"; fi
 
 echo "Prose"
 # Words and characters the writing guidelines rule out. Code blocks are not
 # excluded, so keep these out of examples too.
-if grep -nIE -- '—|\b(simply|easy|very|really|seamless|robust|leverage|delve)\b' "${prose_files[@]}"; then
+if grep -nIE -- '—|\b(just|simple|simply|easy|easily|very|really|seamless|robust|leverage|delve)\b' "${prose_files[@]}"; then
   bad "banned words or em dashes (see AGENTS.md, Writing)"
 else pass "no banned words or em dashes"; fi
 
 echo "Private terms"
-terms=.git/info/private-terms
-if [ -s "$terms" ]; then
-  if git ls-files -z | xargs -0 grep -nIiE -f "$terms" -- 2>/dev/null; then
-    bad "tracked files contain terms from $terms"
-  else pass "no private terms in tracked files"; fi
-  if git log --all -p | grep -qiE -f "$terms"; then
-    bad "git history contains terms from $terms"
-  else pass "no private terms in history"; fi
-else warn "no $terms file"; fi
+terms_file=.git/info/private-terms
+if [ -s "$terms_file" ]; then
+  # Drop blank lines and comments: an empty pattern would match every line.
+  terms=$(mktemp)
+  grep -vE '^[[:space:]]*(#|$)' "$terms_file" > "$terms"
+  # grep exits 0 on a match, 1 on no match and 2 or more on an error such as
+  # a bad pattern; only "no match" counts as clean.
+  git grep -nIiE -f "$terms"; rc=$?
+  case $rc in
+    1) pass "no private terms in tracked files" ;;
+    0) bad "tracked files contain terms from $terms_file" ;;
+    *) bad "could not search tracked files (bad pattern in $terms_file?)" ;;
+  esac
+  git log --all -p | grep -qiE -f "$terms"; rc=$?
+  case $rc in
+    1) pass "no private terms in history" ;;
+    0) bad "git history contains terms from $terms_file" ;;
+    *) bad "could not search history (bad pattern in $terms_file?)" ;;
+  esac
+  rm -f "$terms"
+else warn "no $terms_file file"; fi
 
 echo
 if [ "$fail" = 0 ]; then echo "All checks passed."; else echo "Some checks failed."; fi
