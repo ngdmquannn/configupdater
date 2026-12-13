@@ -62,7 +62,7 @@ Work moves through these roles. One person or agent can hold several, but a revi
 
 ## Ask first, never
 
-- Ask first: pushing any branch, opening or merging a pull request, tagging a release, changing CI permissions, adding a dependency
+- Ask first: merging any pull request, anything that changes `main` or `release`, tagging or publishing a release, changing CI permissions, adding a dependency. Pushing feature branches or `develop` and opening pull requests need no approval
 - Never: push to `main`, rewrite history that has been pushed, commit secrets or anything from `drafts/`, add AI attribution trailers
 
 ## Writing
