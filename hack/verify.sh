@@ -62,6 +62,19 @@ if grep -nIE -- '—|\b(just|simple|simply|easy|easily|very|really|seamless|robu
   bad "banned words or em dashes (see AGENTS.md, Writing)"
 else pass "no banned words or em dashes"; fi
 
+echo "Agent instructions"
+# AGENTS.md is what every agent reads first; keep it short and accurate.
+agents_lines=$(wc -l < AGENTS.md | tr -d " ")
+if [ "$agents_lines" -le 150 ]; then pass "AGENTS.md is $agents_lines lines (limit 150)"
+else bad "AGENTS.md is $agents_lines lines; keep it under 150 and move detail to docs"; fi
+missing=0
+for path in $(grep -oE '`[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+/?`' AGENTS.md | tr -d '`' | sort -u); do
+  [ -e "$path" ] || { bad "AGENTS.md names $path, which does not exist"; missing=1; }
+done
+[ "$missing" = 0 ] && pass "every path in AGENTS.md exists"
+if grep -qvE '^(@[^ ]+)?$' CLAUDE.md; then bad "CLAUDE.md should only import files (@AGENTS.md)"
+else pass "CLAUDE.md only imports"; fi
+
 echo "Private terms"
 terms_file=.git/info/private-terms
 if [ -s "$terms_file" ]; then
