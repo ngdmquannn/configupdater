@@ -64,7 +64,9 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           status=0
-          for c in $(git rev-list "$BASE..$HEAD"); do
+          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            # Merge commits are GitHub's; Dependabot can't sign off.
+            [ "$(git log -1 --format=%ae "$c")" = "49699333+dependabot[bot]@users.noreply.github.com" ] && continue
             git log -1 --format=%B "$c" > "$RUNNER_TEMP/msg"
             .githooks/commit-msg "$RUNNER_TEMP/msg" || { echo "in commit $c"; status=1; }
             hack/commit-size-recommend.sh "$c"

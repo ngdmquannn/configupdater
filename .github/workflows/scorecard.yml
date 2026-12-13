@@ -9,13 +9,14 @@ on:
     - cron: "41 4 * * 1"
   branch_protection_rule:
 
-permissions: read-all
+permissions: {}
 
 jobs:
   analysis:
     name: Scorecard
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       security-events: write # upload results to code scanning
       id-token: write # publish results to the OpenSSF API
     steps:

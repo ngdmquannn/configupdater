@@ -24,6 +24,8 @@ variables:
   KUBECTL_VERSION: v1.37.4
   KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
   GOTOOLCHAIN: local
+  # Run the SAST and secret detection templates in merge request pipelines too.
+  AST_ENABLE_MR_PIPELINES: "true"
 
 include:
   # GitLab's own SAST (Semgrep-based for Go) and secret detection (gitleaks).
@@ -74,7 +76,10 @@ commit-messages:
   script:
     - |
       status=0
-      for c in $(git rev-list "$CI_MERGE_REQUEST_DIFF_BASE_SHA..$CI_COMMIT_SHA"); do
+      # Merge commits and Dependabot commits are skipped; in merged-results
+      # pipelines CI_COMMIT_SHA is a synthetic merge, so use the source branch.
+      for c in $(git rev-list --no-merges "$CI_MERGE_REQUEST_DIFF_BASE_SHA..${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"); do
+        [ "$(git log -1 --format=%ae "$c")" = "49699333+dependabot[bot]@users.noreply.github.com" ] && continue
         git log -1 --format=%B "$c" > /tmp/msg
         .githooks/commit-msg /tmp/msg || { echo "in commit $c"; status=1; }
         hack/commit-size-recommend.sh "$c"
