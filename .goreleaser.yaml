@@ -15,9 +15,17 @@ builds:
     goarch: [amd64, arm64]
     mod_timestamp: "{{ .CommitTimestamp }}"
 
+# Fixed mtimes keep archives reproducible from the same commit.
 archives:
   - formats: [tar.gz]
-    files: [LICENSE, README.md]
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+    files:
+      - src: LICENSE
+        info: &commit_time
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        info: *commit_time
 
 checksum:
   name_template: checksums.txt

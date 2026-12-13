@@ -53,10 +53,13 @@ check_secrets() {
 check_yaml() {
   echo "YAML"
   if ! python3 -I -c 'import yaml' 2>/dev/null; then warn "PyYAML not installed"; return; fi
-  if python3 -I - $(git ls-files '*.yaml' '*.yml') <<'EOF'
-import sys, yaml
-for f in sys.argv[1:]:
-    list(yaml.safe_load_all(open(f)))
+  # git ls-files -z keeps file names with spaces intact.
+  if python3 -I - <<'EOF'
+import subprocess, yaml
+out = subprocess.run(["git", "ls-files", "-z", "*.yaml", "*.yml"], capture_output=True, check=True).stdout
+for f in out.decode().split("\0"):
+    if f:
+        list(yaml.safe_load_all(open(f)))
 EOF
   then pass "all YAML files parse"; else bad "YAML parse error"; fi
 }
