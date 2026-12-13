@@ -29,10 +29,14 @@ variables:
     - tar -xzf /tmp/configupdater.tar.gz -C /usr/local/bin configupdater
 
 # The existing build job runs only when code changes. GitLab rules have no
-# negation, so list the code paths instead of excluding app-config.yaml. It
-# must export the pushed digest for the jobs below, for example with
-#   echo "IMAGE_DIGEST=$digest" >> build.env
-# and `artifacts: reports: dotenv: build.env`.
+# negation, so list the code paths instead of excluding app-config.yaml.
+#
+# It pushes the image under a tag your image updater ignores, such as
+# build-$CI_COMMIT_SHA, so nothing deploys it before the flag schema is checked.
+# It must also hand two things to the jobs below:
+#   - the binary, as an artifact (bin/shop-api)
+#   - the pushed digest: echo "IMAGE_DIGEST=$digest" >> build.env, with
+#     `artifacts: reports: dotenv: build.env`
 build-image:
   rules:
     - changes: [cmd/**/*, internal/**/*, go.mod, go.sum, Dockerfile]
@@ -48,8 +52,8 @@ lint-app-config:
     - configupdater lint app-config.yaml
 
 # Build the flag schema from the new binary and check app-config.yaml against
-# it before the image is published. This catches a flag that was removed from
-# the code but is still set in app-config.yaml.
+# it before the image gets a deployable tag. This catches a flag that was
+# removed from the code but is still set in app-config.yaml.
 flag-schema:
   extends: .configupdater-cli
   stage: test
@@ -81,6 +85,8 @@ attach-flag-schema:
     - oras attach "$IMAGE@$IMAGE_DIGEST"
         --artifact-type "$FLAGSCHEMA_TYPE"
         "flagschema.json:$FLAGSCHEMA_TYPE"
+    # Only now does the image get a tag the image updater picks up.
+    - oras tag "$IMAGE@$IMAGE_DIGEST" "${ENV_PREFIX}-${CI_COMMIT_SHORT_SHA}"
 
 publish-app-config:
   stage: publish
