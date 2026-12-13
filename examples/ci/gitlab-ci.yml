@@ -1,0 +1,59 @@
+# Jobs to add to an application's .gitlab-ci.yml.
+#
+# CONFIG_REPO      OCI repository for app-config artifacts
+# IMAGE            image repository built by the existing build job
+# ENV_PREFIX       dev, release, ...
+# REGISTRY_*       push credentials; mark them protected so only protected
+#                  branches can publish
+
+variables:
+  ORAS_IMAGE: ghcr.io/oras-project/oras:v1.3.0
+  APPCONFIG_TYPE: application/vnd.ngdmquannn.configupdater.appconfig.v1+yaml
+  FLAGSCHEMA_TYPE: application/vnd.ngdmquannn.configupdater.flagschema.v1+json
+
+# The existing build job should only run when code changes. GitLab rules have
+# no negation, so list the code paths instead of excluding app-config.yaml.
+build-image:
+  rules:
+    - changes: [cmd/**/*, internal/**/*, go.mod, go.sum, Dockerfile]
+
+# Produce the flag schema from the binary and check app-config.yaml against it
+# before the image is published. Catches flags that were removed from code but
+# are still set in app-config.yaml.
+flag-schema:
+  stage: test
+  needs: [build-image]
+  rules:
+    - changes: [cmd/**/*, internal/**/*, go.mod, go.sum, Dockerfile, app-config.yaml]
+  script:
+    - ./bin/shop-api -help 2>&1 | sed -nE 's/^  -([A-Za-z0-9._-]+).*/\1/p' | jq -R . | jq -s '{flags: .}' > flagschema.json
+    - configupdater lint --schema flagschema.json --container api app-config.yaml
+  artifacts:
+    paths: [flagschema.json]
+
+attach-flag-schema:
+  stage: publish
+  image: $ORAS_IMAGE
+  needs: [build-image, flag-schema]
+  rules:
+    - if: $CI_COMMIT_REF_PROTECTED == "true"
+      changes: [cmd/**/*, internal/**/*, go.mod, go.sum, Dockerfile]
+  script:
+    - oras login "$REGISTRY_HOST" -u "$REGISTRY_USER" -p "$REGISTRY_PASSWORD"
+    - oras attach "$IMAGE:${ENV_PREFIX}-${CI_COMMIT_SHORT_SHA}"
+        --artifact-type "$FLAGSCHEMA_TYPE"
+        "flagschema.json:$FLAGSCHEMA_TYPE"
+
+publish-app-config:
+  stage: publish
+  image: $ORAS_IMAGE
+  rules:
+    - if: $CI_COMMIT_REF_PROTECTED == "true"
+      changes: [app-config.yaml]
+  script:
+    - oras login "$REGISTRY_HOST" -u "$REGISTRY_USER" -p "$REGISTRY_PASSWORD"
+    # CI_PIPELINE_IID increases monotonically per project; configupdater picks
+    # the highest value, so ordering never depends on client-side timestamps.
+    - oras push "$CONFIG_REPO:${ENV_PREFIX}-${CI_PIPELINE_IID}-${CI_COMMIT_SHORT_SHA}"
+        --artifact-type "$APPCONFIG_TYPE"
+        "app-config.yaml:$APPCONFIG_TYPE"
