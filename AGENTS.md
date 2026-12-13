@@ -76,7 +76,8 @@ All prose follows the `writing-guidelines` skill (Vercel). The rules that matter
 - No em dashes, no `simple`, `easy`, `just`, `very`, `really`, no rhetorical questions, no emoji, no marketing adjectives
 - No centered taglines, badge walls or logos in the README; at most the two existing badges
 - Show a concrete example (a flag name, an error message, a diff) instead of describing a benefit
-- Keep everything generic: placeholders are `registry.example.com` and `git.example.com`; never mention a specific company, product or game engine
+- Keep everything generic: placeholders are `registry.example.com` and `git.example.com`; never name an employer, an internal system or a game engine (naming the tools ConfigUpdater works with, such as Argo CD or GitLab, is fine)
+- The proposal keeps the KEP style (Title Case headings, neutral reference voice); the voice rules above apply to the other pages
 
 ## Diagrams
 
