@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/ngdmquannn/configupdater/internal/appconfig"
 )
@@ -23,12 +24,24 @@ type Violation struct {
 
 // String formats v as "prod/api/checkout-v2: message", with "defaults" for
 // an empty Environment and no key part for workload-level violations.
+// Names with characters outside printable ASCII are quoted, so a crafted
+// key can't add lines or terminal escapes to the output.
 func (v Violation) String() string {
-	env := cmp.Or(v.Environment, "defaults")
+	env := display(cmp.Or(v.Environment, "defaults"))
 	if v.Key == "" {
-		return fmt.Sprintf("%s/%s: %s", env, v.Workload, v.Message)
+		return fmt.Sprintf("%s/%s: %s", env, display(v.Workload), v.Message)
 	}
-	return fmt.Sprintf("%s/%s/%s: %s", env, v.Workload, v.Key, v.Message)
+	return fmt.Sprintf("%s/%s/%s: %s", env, display(v.Workload), display(v.Key), v.Message)
+}
+
+// display returns s, or s quoted when it has anything but printable ASCII.
+func display(s string) string {
+	for _, r := range s {
+		if r < 0x20 || r > 0x7e {
+			return strconv.Quote(s)
+		}
+	}
+	return s
 }
 
 // AppConfig checks the defaults and the given environments (all of them when
@@ -101,9 +114,15 @@ func Workload(name string, w appconfig.WorkloadConfig) []Violation {
 	}
 	check(passthrough, passthroughRules)
 
-	if n := len(w.Flags) + len(w.Env) + len(w.Passthrough); n > MaxEntries {
+	for _, key := range slices.Sorted(maps.Keys(w.Env)) {
+		if _, ok := passthrough[key]; ok {
+			out = append(out, Violation{Workload: name, Key: key, Rule: RuleEnvCollision,
+				Message: "env name is also listed under passthrough; keep one of them"})
+		}
+	}
+	if n := len(w.Flags) + len(w.Env) + len(w.Passthrough); n > appconfig.MaxEntries {
 		out = append(out, Violation{Workload: name, Rule: RuleLimit,
-			Message: fmt.Sprintf("workload has %d entries; the limit is %d", n, MaxEntries)})
+			Message: fmt.Sprintf("workload has %d entries; the limit is %d", n, appconfig.MaxEntries)})
 	}
 	return out
 }
