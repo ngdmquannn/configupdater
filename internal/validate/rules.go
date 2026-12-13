@@ -21,6 +21,7 @@ const (
 	RuleUnknownWorkload = "unknown-workload"
 	RuleSchema          = "schema"
 	RulePolicy          = "policy"
+	RulePassthrough     = "passthrough"
 )
 
 // finding is what a rule reports about one entry.

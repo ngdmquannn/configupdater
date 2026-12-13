@@ -127,6 +127,18 @@ func Workload(name string, w appconfig.WorkloadConfig) []Violation {
 	return out
 }
 
+// EnvEntry applies the env name and value rules to one entry. The renderer
+// uses it for flags rendered with render.as: Env.
+func EnvEntry(workload, name, value string) []Violation {
+	var out []Violation
+	for _, r := range envRules {
+		if f := r(name, value); f != nil {
+			out = append(out, Violation{Workload: workload, Key: name, Rule: f.rule, Message: f.message})
+		}
+	}
+	return out
+}
+
 // Sort orders violations by environment, workload, key, rule and message.
 func Sort(vs []Violation) {
 	slices.SortFunc(vs, func(a, b Violation) int {
