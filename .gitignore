@@ -6,3 +6,6 @@ cover.out
 /.private/
 /drafts/
 /.claude/
+
+# OS files
+.DS_Store
