@@ -39,7 +39,7 @@ func lint(args []string, stdout, stderr io.Writer) int {
 	}
 	file := fs.Arg(0)
 
-	data, err := readLimited(file, appconfig.MaxSize)
+	data, err := readLimited(file)
 	if err != nil {
 		return usageError(stderr, "%v", err)
 	}
@@ -62,7 +62,7 @@ func lint(args []string, stdout, stderr io.Writer) int {
 		if _, ok := cfg.Workloads[*container]; !ok {
 			return usageError(stderr, "container %q is not in workloads", *container)
 		}
-		schemaData, err := readLimited(*schemaPath, flagschema.MaxSize)
+		schemaData, err := readLimited(*schemaPath)
 		if err != nil {
 			return usageError(stderr, "%v", err)
 		}
@@ -85,6 +85,5 @@ func lint(args []string, stdout, stderr io.Writer) int {
 }
 
 func usageError(stderr io.Writer, format string, args ...any) int {
-	fmt.Fprintf(stderr, "configupdater lint: "+format+"\n", args...)
-	return exitUsage
+	return usageErrorFor(stderr, "lint", format, args...)
 }

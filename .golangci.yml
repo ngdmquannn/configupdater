@@ -14,10 +14,9 @@ linters:
     presets:
       - std-error-handling
     rules:
-      # Tests read fixtures from paths they build themselves.
+      # Tests build their own paths in temporary directories and aren't shipped.
       - path: _test\.go
         linters: [gosec]
-        text: G304
 
 formatters:
   enable:

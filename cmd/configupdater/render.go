@@ -1,0 +1,159 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"maps"
+	"path/filepath"
+	"slices"
+
+	"github.com/ngdmquannn/configupdater/api/v1alpha1"
+	"github.com/ngdmquannn/configupdater/internal/appconfig"
+	"github.com/ngdmquannn/configupdater/internal/component"
+	"github.com/ngdmquannn/configupdater/internal/manifest"
+	"github.com/ngdmquannn/configupdater/internal/policy"
+	"github.com/ngdmquannn/configupdater/internal/render"
+	"github.com/ngdmquannn/configupdater/internal/validate"
+)
+
+const renderUsage = `usage: configupdater render --config FILE --gitops DIR [--source REF] [--digest SHA] FILE
+
+Renders FILE, an app-config.yaml, into <target>/app-config/ for every target
+of the ConfigUpdater in --config, inside the GitOps checkout --gitops. Nothing
+is written if any check fails.
+Exit status: 0 written or unchanged, 1 problems found, 2 usage or I/O error.
+`
+
+// renderJob is the Component to write into one target directory.
+type renderJob struct {
+	dir     string
+	patches []component.Patch
+}
+
+func renderCommand(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("render", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { fmt.Fprint(stderr, renderUsage) }
+	configPath := fs.String("config", "", "ConfigUpdater file")
+	gitops := fs.String("gitops", "", "GitOps checkout to write into")
+	source := fs.String("source", "local", "artifact reference recorded in the header")
+	digest := fs.String("digest", "", "artifact digest recorded in the header")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
+		return exitUsage
+	}
+	if *configPath == "" || *gitops == "" || fs.NArg() != 1 {
+		return usageErrorFor(stderr, "render", "render needs --config, --gitops and one app-config.yaml")
+	}
+	file := fs.Arg(0)
+
+	cuData, err := readLimited(*configPath)
+	if err != nil {
+		return usageErrorFor(stderr, "render", "%v", err)
+	}
+	cu, err := v1alpha1.Load(cuData)
+	if err != nil {
+		return usageErrorFor(stderr, "render", "%s: %v", *configPath, err)
+	}
+	data, err := readLimited(file)
+	if err != nil {
+		return usageErrorFor(stderr, "render", "%v", err)
+	}
+	cfg, err := appconfig.Parse(data)
+	if err != nil {
+		printLines(stdout, file, err)
+		return exitViolations
+	}
+
+	env := cu.Spec.Environment
+	problems := map[string][]validate.Violation{file: validate.AppConfig(cfg, env)}
+	jobs, err := planJobs(cu, cfg.Merge(env), *gitops, problems)
+	if err != nil {
+		return usageErrorFor(stderr, "render", "%v", err)
+	}
+	if n := report(stdout, problems, env); n > 0 {
+		return exitViolations
+	}
+
+	h := component.Header{Source: *source, Digest: *digest, ConfigUpdater: cu.Metadata.Namespace + "/" + cu.Metadata.Name, Environment: env}
+	for _, j := range jobs {
+		changed, err := component.Write(filepath.Join(*gitops, j.dir), h, j.patches)
+		if err != nil {
+			return usageErrorFor(stderr, "render", "%s: %v", j.dir, err)
+		}
+		state := "unchanged"
+		if changed {
+			state = "written"
+		}
+		fmt.Fprintf(stdout, "%s/%s: %s\n", j.dir, manifest.ComponentDir, state)
+	}
+	return exitOK
+}
+
+// planJobs builds every target directory and works out its patches. Problems
+// are added to problems, keyed by the file or directory they belong to.
+func planJobs(cu *v1alpha1.ConfigUpdater, merged map[string]appconfig.WorkloadConfig, gitops string, problems map[string][]validate.Violation) ([]renderJob, error) {
+	byDir := map[string][]component.Patch{}
+	for _, t := range cu.Spec.Targets {
+		dirs, err := manifest.Targets(gitops, t.Path)
+		if err != nil {
+			return nil, err
+		}
+		for _, dir := range dirs {
+			rm, err := manifest.Build(gitops, dir)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", dir, err)
+			}
+			for _, w := range t.Workloads {
+				wc, ok := merged[w.Container]
+				if !ok {
+					continue // the AppConfig sets nothing for this container
+				}
+				containers, err := manifest.Workloads(rm, w)
+				if err != nil {
+					return nil, fmt.Errorf("%s: %w", dir, err)
+				}
+				envMode := w.Render.As == v1alpha1.RenderEnv
+				out, vs := render.Workload(w.Render, w.Container, wc)
+				problems[dir] = append(problems[dir], policy.Check(cu.Spec.Policy, w.Container, wc, envMode)...)
+				problems[dir] = append(problems[dir], vs...)
+				var argNames []string
+				if !envMode {
+					argNames = append(slices.Collect(maps.Keys(wc.Flags)), wc.Passthrough...)
+				}
+				for _, c := range containers {
+					problems[dir] = append(problems[dir], manifest.Conflicts(c, w.Render.ArgTemplate, argNames, out)...)
+					byDir[dir] = append(byDir[dir], component.Patch{Workload: c, Container: w.Container, Out: out})
+				}
+			}
+		}
+	}
+	var jobs []renderJob
+	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
+		jobs = append(jobs, renderJob{dir, byDir[dir]})
+	}
+	return jobs, nil
+}
+
+// report prints every problem, tagged with the environment, and returns how
+// many there were.
+func report(w io.Writer, problems map[string][]validate.Violation, env string) int {
+	n := 0
+	for _, prefix := range slices.Sorted(maps.Keys(problems)) {
+		vs := slices.Clone(problems[prefix])
+		for i := range vs {
+			if vs[i].Environment == "" {
+				vs[i].Environment = env
+			}
+		}
+		validate.Sort(vs)
+		vs = slices.Compact(vs)
+		printViolations(w, prefix, vs)
+		n += len(vs)
+	}
+	return n
+}
