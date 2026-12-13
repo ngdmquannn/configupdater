@@ -541,6 +541,101 @@ objects; developers may be granted read access to see status.
 registry access control (cosign verification is planned for `v1beta1`), and a
 malicious developer who changes flag defaults in code.
 
+### Observability
+
+- Structured logs for every decision: CR, artifact tag and digest, rendered
+  diff hash, outcome, commit SHA or merge request URL.
+- Prometheus metrics: `configupdater_reconcile_total{result}`,
+  `configupdater_ready{name}`, `configupdater_schema_mismatch{name}`.
+- Events on every failing transition.
+
+### Distribution and installation
+
+One container image, `ghcr.io/ngdmquannn/configupdater`, built for
+`linux/amd64` and `linux/arm64` on a distroless non-root base. It contains a
+single binary with three subcommands:
+
+| Command | Used by | Purpose |
+|---|---|---|
+| `configupdater controller` | the cluster | Runs the reconciler. |
+| `configupdater lint` | application CI | Validates `app-config.yaml` and checks it against a flag schema. |
+| `configupdater render` | developers, CI | Renders the Component for a `ConfigUpdater` and a local checkout of the GitOps repository, so a change can be previewed before it is published. |
+
+The same binary is published as archives on GitHub releases for people who
+prefer not to run CI jobs in a container.
+
+**Helm chart.** Published as an OCI artifact at
+`oci://ghcr.io/ngdmquannn/charts/configupdater`:
+
+```sh
+helm install configupdater oci://ghcr.io/ngdmquannn/charts/configupdater \
+  --namespace configupdater-system --create-namespace \
+  --set-json 'guardrails.allowedRegistries=["registry.example.com"]' \
+  --set-json 'guardrails.allowedGitHosts=["git.example.com"]'
+```
+
+The chart installs the CRD, a Deployment, a ServiceAccount, the Role and
+RoleBinding from the [security model](#security-model) (namespace-scoped, in
+the release namespace), a ConfigMap with the guardrails, and a metrics Service.
+Main values:
+
+```yaml
+image:
+  repository: ghcr.io/ngdmquannn/configupdater
+  tag: ""                       # defaults to the chart appVersion
+replicaCount: 1                 # >1 uses leader election
+crds:
+  install: true
+  keep: true                    # helm.sh/resource-policy: keep on the CRD
+guardrails:
+  allowedRegistries: []         # empty means no ConfigUpdater can reconcile
+  allowedGitHosts: []
+  protectedBranches: ["main", "master", "prod", "production", "release/*"]
+metrics:
+  serviceMonitor:
+    enabled: false
+resources: {}
+```
+
+Pods run with the `restricted` Pod Security Standard: non-root, read-only root
+filesystem, no privilege escalation, all capabilities dropped, `RuntimeDefault`
+seccomp profile.
+
+**Plain manifests.** Each release also attaches a rendered `install.yaml` for
+`kubectl apply` or use as a remote Kustomize base.
+
+**Supply chain.** Images, the chart and release archives are signed with
+cosign keyless signing from the release workflow, and an SBOM is attached to
+each image.
+
+### Test Plan
+
+- **Unit**: rendering for `Env` and for each `argTemplate` shape, including passthrough; overrides
+  merge; YAML 1.2 parsing (`on` stays a string); every validation rule,
+  including leading dashes, case-insensitive env matching, reserved names and
+  env collisions; tag ordering by `seq`; schema check outcomes, including
+  missing and duplicate schemas.
+- **Kustomize**: generated Components build against fixtures for Deployment and
+  Rollout, with and without existing `args`/`env`; the `test` operation fails
+  when containers are reordered; symlinks, `..` and remote resources are
+  refused.
+- **Controller** (envtest): conditions and reasons, Events, `suspend`, glob
+  targets picking up new directories, guardrail violations.
+- **End to end** (kind + zot or Harbor + Gitea or GitLab): push, attach, lint,
+  direct commit, merge request lifecycle including force-push updates and the
+  no-reopen rule.
+
+### Graduation Criteria
+
+- **v1alpha1**: the API in this document; GitLab merge requests; container
+  image, Helm chart and `install.yaml` published; used on at least one real
+  project.
+- **v1beta1**: cosign verification of configuration artifacts; GitHub pull
+  requests; metrics and e2e tests in CI; API changes from v1alpha1 come with
+  conversion.
+- **v1**: no breaking API changes for two minor releases; operational
+  documentation for suspend, roll-forward and migration.
+
 ## Drawbacks
 
 - The controller generates Kustomize patches and has to resolve container
