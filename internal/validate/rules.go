@@ -20,6 +20,7 @@ const (
 	RuleCredential      = "credential"
 	RuleUnknownWorkload = "unknown-workload"
 	RuleSchema          = "schema"
+	RulePolicy          = "policy"
 )
 
 // finding is what a rule reports about one entry.
