@@ -1,5 +1,7 @@
 # Concepts
 
+ConfigUpdater combines two inputs into one output. The application team writes an AppConfig with its values, and the platform team writes a `ConfigUpdater` resource that says where those values may go and what they may contain. The controller checks the result against a flag schema that CI attached to the running image, then writes it to the GitOps repository as a Kustomize Component. The diagram shows where each piece lives:
+
 ```mermaid
 flowchart LR
     subgraph app["Application repository"]
@@ -12,7 +14,7 @@ flowchart LR
         FS["flag schema<br/>(referrer)"]
     end
     subgraph cluster["Cluster"]
-        CU["configupdater<br/>+ ConfigUpdater CRs"]
+        CU["ConfigUpdater controller<br/>+ ConfigUpdater CRs"]
         GE["Argo CD / Flux"]
     end
     subgraph gitops["GitOps repository"]
@@ -27,19 +29,18 @@ flowchart LR
     CU -- commit or MR --> COMP
     COMP --> GE
 
-    classDef dev fill:#e7f5ff,stroke:#3b5bdb,color:#1c2a5e
-    classDef store fill:#fff9db,stroke:#f08c00,color:#5c3c00
-    classDef ctrl fill:#e6fcf5,stroke:#0ca678,color:#08443a
+    classDef dev fill:#4263eb,stroke:#4263eb,color:#ffffff
+    classDef store fill:#f59f00,stroke:#f59f00,color:#1a1a1a
+    classDef ctrl fill:#0ca678,stroke:#0ca678,color:#ffffff
+    linkStyle default stroke:#868e96,stroke-width:2px
     class AC,CODE dev
     class ART,IMG,FS,COMP store
     class CU,GE ctrl
 ```
 
-## AppConfig
+## The AppConfig file
 
-A file named `app-config.yaml` at the root of the application repository.
-It belongs to the application team and lists, per container, the flags,
-environment variables and secret names the application needs:
+`app-config.yaml` sits at the root of the application repository and belongs to the application team. It's keyed by container name, and each container lists the flags, environment variables and secret names it needs:
 
 ```yaml
 apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
@@ -57,41 +58,46 @@ overrides:
         checkout-v2: "true"
 ```
 
-It is not a Kubernetes resource and is never applied to a cluster. CI pushes it
-to a registry as an OCI artifact whenever it changes.
+In this example, `checkout-v2` is `"false"` in every environment except `prod`, where the override sets it to `"true"`.
+
+The file isn't a Kubernetes resource, and nothing applies it to a cluster. Whenever it changes, CI pushes it to a registry as an Open Container Initiative (OCI) artifact tagged `<env>-<seq>-<sha>`, for example `dev-1043-e5f6a7b8`. The controller always takes the tag with the highest sequence number.
+
+The controller passes values through as written. It parses the file as YAML 1.2, so `on` stays the string `on`; if your application only treats `"on"` as enabled, write `"on"`, not `true`.
+
+An AppConfig uses these fields:
 
 | Field | Meaning |
 |---|---|
 | `flags` | Values appended to the container arguments, or rendered as env entries, depending on the workload's `render` settings. |
-| `env` | Extra environment variables. Add-only: an existing variable cannot be overridden. |
+| `env` | Extra environment variables. Add-only: an existing variable can't be overridden. |
 | `passthrough` | Names of values already present in the pod, usually from a secret. Rendered as `NAME=$(NAME)` so the kubelet fills them in. |
 | `overrides` | Per-environment values merged on top of the defaults. |
 
-## ConfigUpdater
+## The ConfigUpdater resource
 
-A custom resource owned by the platform team. One `ConfigUpdater` connects
-one artifact repository to one branch of one GitOps repository and says:
+A `ConfigUpdater` is a custom resource (CR) that the platform team owns, stored in the controller's namespace (`configupdater-system` by default). Each one connects an artifact repository to a branch of a GitOps repository, and decides:
 
-- which artifact tags to consider, and how to order them;
-- which environment block of the AppConfig to use;
-- which directories and workloads receive the configuration;
-- how flags are rendered for each workload (`--name=value`, `-name=value`,
-  `--var NAME=value`, environment variables...);
-- which names developers are allowed to set;
-- whether changes are committed directly or proposed as merge requests.
+- which artifact tags to consider, and how to order them
+- which environment block of the AppConfig to use
+- which directories and workloads receive the configuration
+- how flags are rendered for each workload, through `render.as` (`Args` or `Env`) and `argTemplate` (`--{name}={value}` by default, or `-{name}={value}`, `["--var", "{name}={value}"]` and so on)
+- which names developers are allowed to set (`allowFlags`, `allowEnv`, `allowPassthrough`), all deny-by-default
+- whether changes are committed directly or proposed as merge requests
+- how strictly the flag schema is enforced (`schemaCheck: Enforce`, `Warn` or `Off`, per workload)
 
-## Flag schema
+## The flag schema
 
-A small JSON document attached to each image as an OCI referrer, listing the
-flags and environment variables the binary understands:
+The flag schema is a JSON document that CI attaches to each image as an OCI referrer. It lists the flags and environment variables the binary understands:
 
 ```json
 {"flags": ["checkout-v2", "cart-ttl"], "env": ["FEATURE_GIFT_CARDS"]}
 ```
 
-Before writing anything, the controller checks the configuration against the
-schema of the image that is *currently deployed*. A configuration that needs
-a newer image waits until that image is rolled out.
+Each project decides how to produce the list. For a Go service, CI can parse the output of `-help`.
+
+Before writing anything, the controller checks the configuration against the schema of the currently deployed image, which it resolves from the built manifests. If the configuration needs a newer image, the controller reports `Ready=False, reason=SchemaMismatch` and waits until that image is rolled out. The image updater doesn't need to coordinate with ConfigUpdater: the next reconcile sees the new image, and the check passes.
+
+A configuration reaches the cluster through one of these paths:
 
 ```mermaid
 stateDiagram-v2
@@ -102,31 +108,30 @@ stateDiagram-v2
     Applied --> [*]
 ```
 
-## Component
+## The generated Kustomize Component
 
-The controller writes one directory per target, `<dir>/app-config/`, as a
-Kustomize Component. The platform team enables it once with
-`components: [app-config]`; everything inside the directory is generated and
-rewritten on every change. Nothing outside it is touched.
+For each target directory, the controller writes `<dir>/app-config/`, a Kustomize Component with a `kustomization.yaml` and one JSON 6902 patch per workload. The platform team enables it once per overlay with `components: [app-config]`. The controller regenerates everything inside that directory on every change and never writes outside it.
 
-Each patch first checks that the container at the expected index has the
-expected name, then appends arguments or environment variables. If the base
-manifest changes shape, the build fails loudly instead of patching the wrong
-container.
+Each patch starts with a `test` operation that checks the container at the expected index has the expected name, then appends arguments or environment variables. If someone reorders the containers in the base, `kustomize build` fails instead of patching the wrong container.
 
-## Guardrails
+## Guardrails set at install time
 
-Settings of the controller installation, not of any `ConfigUpdater`:
+Guardrails are limits that no `ConfigUpdater` can override, set by whoever installs the controller. They exist because a `ConfigUpdater` points the controller's own Git credentials at a repository, which makes creating one a privileged action. The controller enforces these guardrails:
 
 | Guardrail | Purpose |
 |---|---|
-| `allowedRegistries`, `allowedGitHosts` | A CR cannot point the controller at an arbitrary host. |
+| `allowedRegistries`, `allowedGitHosts` | A CR can't point the controller at an arbitrary host. |
 | `protectedBranches` | Matching branches only ever receive merge requests. |
+| `watchNamespace` | Only resources in this namespace are reconciled. Defaults to the controller namespace. |
 | Secret annotations | A Git credential can only be used for the repositories and branches it names. |
 
-## Write modes
+## Write modes: direct commit or merge request
+
+Each `ConfigUpdater` writes changes in one of two modes:
 
 | Mode | When | Result |
 |---|---|---|
 | `Direct` | development and test branches | One commit per configuration change. |
-| `PullRequest` | protected branches | One open merge request per `ConfigUpdater`, updated as new configurations arrive. The description is generated by the controller and contains a per-workload diff. |
+| `PullRequest` | protected branches | One open merge request per `ConfigUpdater`, from the branch `configupdater/<name>`, force-pushed as new configurations arrive. The controller generates the description, which contains a per-workload diff. |
+
+The first version opens GitLab merge requests; GitHub pull requests are planned for `v1beta1`.
