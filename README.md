@@ -16,9 +16,9 @@ ConfigUpdater lets application teams change their own runtime configuration (fla
 
 ## The problem
 
-Your service has a flag, `--checkout-v2`, that only the team who wrote it understands. It lives in a manifest in the platform team's GitOps repository, so turning it on in staging means opening a ticket and waiting for someone without context to approve a one-line change.
+Your service has a flag, `--checkout-v2`, that only the team who wrote it understands. It lives in a manifest in the platform team's GitOps repository. Turning it on in staging means opening a ticket and waiting for someone without context to approve a one-line change.
 
-The flag can also arrive too early. If the manifest change merges before the image that defines the flag, a Go service using the standard `flag` package exits with `flag provided but not defined: -checkout-v2`, and the pods crash-loop until someone reverts it. [The problem](docs/problem.md) has the longer version.
+The flag can also arrive too early. Say the manifest change merges before the image that defines the flag. A Go service using the standard `flag` package then exits with `flag provided but not defined: -checkout-v2`, and the pods crash-loop until someone reverts it. [The problem](docs/problem.md) has the longer version.
 
 ## How it works
 
@@ -59,12 +59,14 @@ The platform team decides the rest in a `ConfigUpdater` resource:
 
 - which directories and containers receive the values
 - which flag and variable names you're allowed to set
-- how flags are spelled: `-name=value`, `--var NAME=value`, `-Dname=value` or environment variables
+- how flags are spelled: `--name=value` by default, or `-name=value`, `--var NAME=value`, `-Dname=value` or environment variables
 - whether changes land as commits or as merge requests
 
 You can't override anything the base manifest already sets, and secrets stay in your secret store. See [`examples/`](examples/) for complete files, including a GitOps fixture you can build with `kubectl kustomize`.
 
 ## Requirements
+
+You need:
 
 - Argo CD or Flux, deploying Kustomize overlays
 - An OCI registry that supports the referrers API (OCI 1.1), such as Harbor 2.8 or later
@@ -86,6 +88,8 @@ ConfigUpdater doesn't update images, so keep using your image updater alongside 
 The design is written and open for review. The first piece of code will be `configupdater lint`, a command you can run in CI to check `app-config.yaml` against a flag schema. The controller, the Helm chart and GitLab merge requests come after that.
 
 ## Learn more
+
+The docs go deeper on each part:
 
 - [The problem](docs/problem.md): where application-owned flags end up today, and what goes wrong
 - [Concepts](docs/concepts.md): AppConfig, ConfigUpdater, flag schema and guardrails
