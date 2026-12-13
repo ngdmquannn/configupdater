@@ -75,6 +75,16 @@ commit-messages:
       done
       exit $status
 
+# Security stage: SAST and secret detection come from the GitLab templates
+# included above; moving them here keeps every scanner in one column.
+sast:
+  stage: security
+
+secret_detection:
+  stage: security
+
+# SCA: only vulnerabilities the code can reach, from the Go vulnerability
+# database. (GitLab's dependency scanning needs the Ultimate tier.)
 govulncheck:
   extends: .go
   stage: security
