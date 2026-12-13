@@ -5,3 +5,4 @@ cover.out
 # Local notes and drafts; never committed.
 /.private/
 /drafts/
+/.claude/
