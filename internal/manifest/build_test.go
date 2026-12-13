@@ -5,7 +5,18 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"sigs.k8s.io/kustomize/api/resmap"
 )
+
+// buildDir opens root and builds dir, for tests that build once.
+func buildDir(root, dir string) (resmap.ResMap, error) {
+	c, err := Open(root)
+	if err != nil {
+		return nil, err
+	}
+	return c.Build(dir)
+}
 
 func write(t *testing.T, root string, files map[string]string) {
 	t.Helper()
@@ -21,7 +32,7 @@ func write(t *testing.T, root string, files map[string]string) {
 }
 
 func TestBuildExampleIgnoresExistingComponent(t *testing.T) {
-	rm, err := Build("../../examples/sharded-server/gitops", "shard-1")
+	rm, err := buildDir("../../examples/sharded-server/gitops", "shard-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +51,7 @@ func TestBuildWithoutComponentDirectory(t *testing.T) {
 		"dev/kustomization.yaml": "resources: [cm.yaml]\ncomponents: [app-config]\n",
 		"dev/cm.yaml":            "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: x}\n",
 	})
-	if _, err := Build(root, "dev"); err != nil {
+	if _, err := buildDir(root, "dev"); err != nil {
 		t.Fatalf("Build: %v", err)
 	}
 }
@@ -66,7 +77,7 @@ func TestBuildRejectsRemote(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			write(t, root, map[string]string{"dev/kustomization.yaml": kustomization + "\n"})
-			_, err := Build(root, "dev")
+			_, err := buildDir(root, "dev")
 			if err == nil || !strings.Contains(err.Error(), "dev/kustomization.yaml") {
 				t.Fatalf("Build = %v, want an error naming the kustomization", err)
 			}
@@ -83,7 +94,7 @@ func TestBuildOnlyChecksReachableKustomizations(t *testing.T) {
 		"dev/data.txt":             "x",
 		"other/kustomization.yaml": "resources: [https://example.com/x.yaml]\n",
 	})
-	if _, err := Build(root, "dev"); err != nil {
+	if _, err := buildDir(root, "dev"); err != nil {
 		t.Fatalf("Build: %v", err)
 	}
 }
@@ -96,7 +107,7 @@ func TestBuildIgnoresSymlinks(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "dev", "linked.yaml")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Build(root, "dev"); err == nil {
+	if _, err := buildDir(root, "dev"); err == nil {
 		t.Fatal("Build followed a symlink out of the checkout")
 	}
 }

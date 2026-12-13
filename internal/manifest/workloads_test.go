@@ -47,7 +47,7 @@ func workloadsIn(t *testing.T, w v1alpha1.Workload) ([]Container, error) {
 		"dev/kustomization.yaml": "resources: [all.yaml]\n",
 		"dev/all.yaml":           twoDeployments,
 	})
-	rm, err := Build(root, "dev")
+	rm, err := buildDir(root, "dev")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestWorkloadsNoMatch(t *testing.T) {
 }
 
 func TestWorkloadsExample(t *testing.T) {
-	rm, err := Build("../../examples/sharded-server/gitops", "shard-1")
+	rm, err := buildDir("../../examples/sharded-server/gitops", "shard-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestWorkloadsRejectUnsafeNames(t *testing.T) {
 		"dev/kustomization.yaml": "resources: [d.yaml]\n",
 		"dev/d.yaml":             "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: Bad_Name}\nspec: {template: {spec: {containers: [{name: api}]}}}\n",
 	})
-	rm, err := Build(root, "dev")
+	rm, err := buildDir(root, "dev")
 	if err != nil {
 		t.Fatal(err)
 	}

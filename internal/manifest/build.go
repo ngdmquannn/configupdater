@@ -20,31 +20,48 @@ const maxCheckoutSize = 64 << 20
 // Kustomize rejects a kustomization with no fields besides apiVersion and kind.
 const emptyComponent = "apiVersion: kustomize.config.k8s.io/v1alpha1\nkind: Component\nresources: []\n"
 
-// Build builds dir, relative to root, with Kustomize. It works on an
-// in-memory copy of root that leaves out .git and symlinks, refuses any path
-// that isn't in the checkout (see checkLocal), and replaces dir/app-config
-// with an empty Component, so the result is the base that ConfigUpdater adds
-// to.
-func Build(root, dir string) (resmap.ResMap, error) {
+// Checkout is an in-memory copy of a GitOps checkout. It leaves out .git
+// and symlinks, so builds can't read outside the checkout, and it is made
+// once and reused for every target.
+type Checkout struct {
+	fs filesys.FileSystem
+}
+
+// Open copies the checkout at root into memory.
+func Open(root string) (*Checkout, error) {
 	mem, err := copyCheckout(root)
 	if err != nil {
 		return nil, err
 	}
+	return &Checkout{fs: mem}, nil
+}
+
+// Build builds dir with Kustomize, with dir/app-config replaced by an empty
+// Component, so the result is the base that ConfigUpdater adds to. It
+// refuses any path that isn't in the checkout (see checkLocal).
+func (c *Checkout) Build(dir string) (resmap.ResMap, error) {
+	return c.BuildWith(dir, map[string][]byte{"kustomization.yaml": []byte(emptyComponent)})
+}
+
+// BuildWith builds dir with dir/app-config holding exactly files.
+func (c *Checkout) BuildWith(dir string, files map[string][]byte) (resmap.ResMap, error) {
 	target := path.Join("/", dir)
 	component := path.Join(target, ComponentDir)
-	if err := mem.RemoveAll(component); err != nil {
+	if err := c.fs.RemoveAll(component); err != nil {
 		return nil, err
 	}
-	if err := mem.MkdirAll(component); err != nil {
+	if err := c.fs.MkdirAll(component); err != nil {
 		return nil, err
 	}
-	if err := mem.WriteFile(path.Join(component, "kustomization.yaml"), []byte(emptyComponent)); err != nil {
+	for name, data := range files {
+		if err := c.fs.WriteFile(path.Join(component, name), data); err != nil {
+			return nil, err
+		}
+	}
+	if err := checkLocal(c.fs, target, map[string]bool{}); err != nil {
 		return nil, err
 	}
-	if err := checkLocal(mem, target, map[string]bool{}); err != nil {
-		return nil, err
-	}
-	return krusty.MakeKustomizer(krusty.MakeDefaultOptions()).Run(mem, target)
+	return krusty.MakeKustomizer(krusty.MakeDefaultOptions()).Run(c.fs, target)
 }
 
 // copyCheckout copies the regular files under root into memory. It reads

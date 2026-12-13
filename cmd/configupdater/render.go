@@ -120,6 +120,10 @@ func checkJobs(stdout, stderr io.Writer, gitops string, h component.Header, jobs
 // planJobs builds every target directory and works out its patches. Problems
 // are added to problems, keyed by the file or directory they belong to.
 func planJobs(cu *v1alpha1.ConfigUpdater, merged map[string]appconfig.WorkloadConfig, gitops string, problems map[string][]validate.Violation) ([]renderJob, error) {
+	checkout, err := manifest.Open(gitops)
+	if err != nil {
+		return nil, err
+	}
 	byDir := map[string][]component.Patch{}
 	// Overlapping targets or selectors can pick the same container twice.
 	// An identical patch is kept once; a different one is a problem.
@@ -130,7 +134,7 @@ func planJobs(cu *v1alpha1.ConfigUpdater, merged map[string]appconfig.WorkloadCo
 			return nil, err
 		}
 		for _, dir := range dirs {
-			rm, err := manifest.Build(gitops, dir)
+			rm, err := checkout.Build(dir)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", dir, err)
 			}
