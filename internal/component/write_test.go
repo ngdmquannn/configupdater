@@ -68,3 +68,31 @@ func TestUpToDate(t *testing.T) {
 		t.Fatal("UpToDate should notice a changed value")
 	}
 }
+
+func TestWriteDoesNotFollowSymlinkedFiles(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := Write(dir, header, []Patch{shard("shard-1", "-a=1")}); err != nil {
+		t.Fatal(err)
+	}
+	k := filepath.Join(dir, "app-config", "kustomization.yaml")
+	if err := os.Remove(k); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/zero", k); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := Write(dir, header, []Patch{shard("shard-1", "-a=1")}); done <- err }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Write read through a symlink to /dev/zero")
+	}
+	info, err := os.Lstat(filepath.Join(dir, "app-config", "kustomization.yaml"))
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("kustomization.yaml should be a regular file now: %v %v", info, err)
+	}
+}
