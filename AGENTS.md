@@ -4,30 +4,65 @@ Instructions for coding agents (and humans) working in this repository. Read thi
 
 ## Project
 
-ConfigUpdater is a Kubernetes controller, in the design phase, that delivers application-owned runtime configuration (flags, arguments, environment variables) from an OCI artifact to a GitOps repository, after checking it against a flag schema attached to the running image. There is no code yet.
+ConfigUpdater is a Kubernetes controller, in the design phase, that delivers application-owned runtime configuration (flags, arguments, environment variables) from an OCI artifact to a GitOps repository, after checking it against a flag schema attached to the image that repository deploys. There is no code yet.
 
-The source of truth for behavior is [docs/proposals/0001-configupdater.md](docs/proposals/0001-configupdater.md). If a change alters behavior or the API, update the proposal first, then the docs and examples that describe it.
+The source of truth for behavior is [docs/proposals/0001-configupdater.md](docs/proposals/0001-configupdater.md). [docs/status.md](docs/status.md) says what's in progress and what's next; read it at the start of every session and update it when you finish.
 
 ## Layout
 
 - `README.md`: short landing page; links out instead of repeating docs
 - `docs/problem.md`, `docs/concepts.md`, `docs/faq.md`: explanation pages for users
 - `docs/proposals/`: design proposals (KEP style)
+- `docs/decisions/`: decision records for changes to the proposal
+- `docs/status.md`: current phase, next steps, open questions
 - `docs/diagrams/*.d2`: diagram sources; `docs/assets/*.svg` are generated from them
 - `examples/`: complete AppConfig and ConfigUpdater files, CI jobs, and a GitOps fixture that must keep building
-- `hack/verify.sh`: every check the repository relies on
+- `hack/verify.sh`: every check the repository relies on (`hack/` is the Kubernetes convention for developer scripts)
+- `.githooks/`: pre-commit and commit-msg hooks; `.github/workflows/`: CI
 - `drafts/`: local scratch space, ignored by Git
+
+## Before you change something, read
+
+| If you touch | Read first |
+|---|---|
+| Behavior, API fields, defaults | The matching section of the proposal and docs/decisions/ |
+| Validation, policy, credentials, merge requests | The proposal's Security model and Validation rules |
+| `examples/` | The proposal's API section; the fixture must still build |
+| Docs or README | The Writing section below |
+| Diagrams | The Diagrams section below |
 
 ## Decisions that must not drift
 
-These were settled in the proposal. Don't change them as a side effect of other work:
+These were settled in the proposal. Don't change them as a side effect of other work; changing one needs a decision record (see Workflow):
 
-- ConfigUpdater never updates images; it reads the image that's running
+- ConfigUpdater never updates images; it reads the image the GitOps repository deploys
 - Write-back targets Kustomize Components in `<dir>/app-config/`; Helm values are planned for `v1beta1`; Docker Compose is out of scope
 - Names are deny-by-default; nothing in the base manifest can be overridden; `$(` is rejected in values and only `passthrough` emits references
 - Artifact ordering uses the numeric `seq` in the tag, never client-supplied timestamps
 - Protected branches only receive merge requests, and merge request text never includes developer-written text
 - The display name is "ConfigUpdater"; commands, namespaces, image names and the API group are lowercase
+
+## Workflow
+
+Work moves through these roles. One person or agent can hold several, but a reviewer is never the author of the change it reviews:
+
+1. **Plan**: break the issue into small tasks, each with the files it touches, the test that proves it and the proposal section it implements. The maintainer approves the plan.
+2. **Implement**: one task at a time, test first, in its own branch or worktree.
+3. **Verify**: `hack/verify.sh` and the tests pass.
+4. **Review**: a fresh reviewer checks the change against the proposal and the decisions above. Changes to validation, policy, credentials, CI or merge request handling also get a security review. Prose gets a writing review.
+5. **Record**: if a decision changed, add a record in docs/decisions/ and update the proposal in the same commit. Update docs/status.md.
+6. **Merge**: through a pull request, after CI passes and the maintainer approves.
+
+## Branches and releases
+
+- `develop` is where work lands. Feature branches open pull requests against it.
+- `main` only changes through a pull request from `develop`. Nobody pushes to it directly.
+- A release merges `main` into `release`, and the release commit on `release` gets a `vX.Y.Z` tag.
+
+## Ask first, never
+
+- Ask first: pushing any branch, opening or merging a pull request, tagging a release, changing CI permissions, adding a dependency
+- Never: push to `main`, rewrite history that has been pushed, commit secrets or anything from `drafts/`, add AI attribution trailers
 
 ## Writing
 
@@ -49,7 +84,6 @@ Edit the `.d2` source, then run `docs/diagrams/render.sh` and commit the source 
 
 ## Before you commit
 
-1. Run `hack/verify.sh` and fix anything it reports.
+1. Enable the hooks once per clone: `git config core.hooksPath .githooks`. They run `hack/verify.sh` and check the commit message.
 2. Review changed prose with the `writing-guidelines` skill.
 3. Make small commits, one logical change each, with a [Conventional Commits](https://www.conventionalcommits.org/) subject (`docs(faq): answer the Helm question`) and a sign-off (`git commit -s`).
-4. Don't add AI attribution trailers, and don't push without the maintainer's go-ahead.
