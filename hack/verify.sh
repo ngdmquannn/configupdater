@@ -5,10 +5,10 @@
 #   hack/verify.sh               # everything
 #   hack/verify.sh prose agents  # what the Docs workflow runs
 #
-# Checks: yaml, fixture, diagrams, prose, agents, private-terms.
+# Checks: go, yaml, fixture, diagrams, prose, agents, private-terms.
 #
-# A check whose tool is missing is skipped with a warning (PyYAML, kubectl or
-# kustomize, d2). The private-terms check reads a local, never-committed list
+# A check whose tool is missing is skipped with a warning (Go, PyYAML, kubectl
+# or kustomize, d2). The private-terms check reads a local, never-committed list
 # of regular expressions from .git/info/private-terms, one per line.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -23,6 +23,16 @@ bad()  { printf '  FAIL  %s\n' "$1"; fail=1; }
 
 # AGENTS.md is left out on purpose: it lists the banned words.
 prose_files=(README.md CONTRIBUTING.md SECURITY.md docs/*.md docs/proposals/*.md examples/README.md)
+
+check_go() {
+  echo "Go"
+  if ! command -v go >/dev/null; then warn "go not installed"; return; fi
+  local unformatted; unformatted=$(gofmt -l .)
+  if [ -n "$unformatted" ]; then bad "gofmt: $unformatted"
+  else pass "gofmt"; fi
+  if go vet ./... && go test ./... >/dev/null; then pass "go vet and go test"
+  else bad "go vet or go test failed (run go test ./...)"; fi
+}
 
 check_yaml() {
   echo "YAML"
@@ -114,9 +124,10 @@ check_private_terms() {
 }
 
 checks=("$@")
-[ ${#checks[@]} -eq 0 ] && checks=(yaml fixture diagrams prose agents private-terms)
+[ ${#checks[@]} -eq 0 ] && checks=(go yaml fixture diagrams prose agents private-terms)
 for check in "${checks[@]}"; do
   case $check in
+    go) check_go ;;
     yaml) check_yaml ;;
     fixture) check_fixture ;;
     diagrams) check_diagrams ;;
