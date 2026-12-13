@@ -129,7 +129,7 @@ func TestParseRejectsNoWorkloads(t *testing.T) {
 }
 
 func TestParseRejectsOversize(t *testing.T) {
-	doc := header + "workloads: {api: {}}\n#" + strings.Repeat("x", MaxSize)
+	doc := header + "workloads: {api: {}}\n#" + strings.Repeat("x", maxSize)
 	wantParseError(t, doc, "64 KiB")
 }
 

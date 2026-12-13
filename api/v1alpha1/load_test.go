@@ -69,7 +69,7 @@ func TestLoadIsStrict(t *testing.T) {
 		"unknown field": strings.Replace(minimal, "environment: dev", "environment: dev\n  region: eu", 1),
 		"wrong kind":    strings.Replace(minimal, "kind: ConfigUpdater", "kind: AppConfig", 1),
 		"wrong version": strings.Replace(minimal, "/v1alpha1", "/v1", 1),
-		"oversize":      minimal + "#" + strings.Repeat("x", MaxSize),
+		"oversize":      minimal + "#" + strings.Repeat("x", maxSize),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Load([]byte(doc)); err == nil {

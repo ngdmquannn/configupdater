@@ -34,8 +34,8 @@ type rawWorkload struct {
 // not scalars, names that break the format, and inputs over the limits.
 // An error with several problems has one line per problem.
 func Parse(data []byte) (*AppConfig, error) {
-	if len(data) > MaxSize {
-		return nil, fmt.Errorf("file is larger than the %d KiB limit", MaxSize>>10)
+	if len(data) > maxSize {
+		return nil, fmt.Errorf("file is larger than the %d KiB limit", maxSize>>10)
 	}
 	if !utf8.Valid(data) {
 		return nil, errors.New("file is not valid UTF-8")

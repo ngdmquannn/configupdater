@@ -7,14 +7,14 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-// MaxSize is the largest ConfigUpdater file accepted, in bytes.
-const MaxSize = 64 << 10
+// maxSize is the largest ConfigUpdater file accepted, in bytes.
+const maxSize = 64 << 10
 
 // Load parses one ConfigUpdater, rejecting unknown and duplicate fields,
 // fills in defaults and validates the spec.
 func Load(data []byte) (*ConfigUpdater, error) {
-	if len(data) > MaxSize {
-		return nil, fmt.Errorf("file is larger than the %d KiB limit", MaxSize>>10)
+	if len(data) > maxSize {
+		return nil, fmt.Errorf("file is larger than the %d KiB limit", maxSize>>10)
 	}
 	var cu ConfigUpdater
 	if err := yaml.UnmarshalStrict(data, &cu); err != nil {
