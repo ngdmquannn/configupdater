@@ -110,6 +110,9 @@ func Workload(name string, w appconfig.WorkloadConfig) []Violation {
 		if _, dup := passthrough[p]; dup {
 			out = append(out, Violation{Workload: name, Key: p, Rule: RuleName, Message: "passthrough lists this name twice"})
 		}
+		if _, flag := w.Flags[p]; flag {
+			out = append(out, Violation{Workload: name, Key: p, Rule: RuleName, Message: "set under both flags and passthrough; keep one of them"})
+		}
 		passthrough[p] = ""
 	}
 	check(passthrough, passthroughRules)

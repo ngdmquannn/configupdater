@@ -77,3 +77,10 @@ func TestEnvEntry(t *testing.T) {
 		t.Errorf("EnvEntry(ld_preload) = %v, want reserved-env", vs)
 	}
 }
+
+func TestFlagAndPassthroughWithTheSameName(t *testing.T) {
+	wantRule(t, appconfig.WorkloadConfig{
+		Flags:       map[string]string{"ARENA_KEY": "x"},
+		Passthrough: []string{"ARENA_KEY"},
+	}, RuleName)
+}
