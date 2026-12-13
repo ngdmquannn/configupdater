@@ -49,3 +49,11 @@ func TestConflictsEnv(t *testing.T) {
 		t.Fatalf("violations = %v, want DB_URL collision and MODE duplicate", vs)
 	}
 }
+
+func TestConflictsChecksCommand(t *testing.T) {
+	c := Container{Name: "api", Command: []string{"/srv", "--port=8080"}}
+	vs := Conflicts(c, []string{"--{name}={value}"}, []string{"port"}, render.Output{})
+	if len(vs) != 1 || vs[0].Key != "port" {
+		t.Fatalf("violations = %v, want port, set in the base command", vs)
+	}
+}

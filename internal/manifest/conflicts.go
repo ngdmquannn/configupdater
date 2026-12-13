@@ -12,9 +12,10 @@ import (
 // the base container already sets. argNames are the flag and passthrough
 // names rendered with tmpl; out.Env are the env entries to add. The
 // controller only adds, so:
-//   - a flag already in the base args is a duplicate; with a dash template
-//     every spelling counts (-name, --name, -name=v, --name=v, -name v),
-//     because Go's flag package accepts all of them and keeps the last value
+//   - a flag already in the base command or args is a duplicate; with a dash
+//     template every spelling counts (-name, --name, -name=v, --name=v,
+//     -name v), because Go's flag package accepts all of them and keeps
+//     the last value
 //   - an env name already in the base env is a duplicate
 //   - an env name used as $(NAME) anywhere in the container is a collision
 func Conflicts(c Container, tmpl []string, argNames []string, out render.Output) []validate.Violation {
@@ -24,8 +25,9 @@ func Conflicts(c Container, tmpl []string, argNames []string, out render.Output)
 	}
 	m := newArgMatcher(tmpl)
 	for _, name := range argNames {
-		if m.present(c.Args, name) {
-			add(name, validate.RuleDuplicate, "flag is already set in the base arguments")
+		// The command can carry flags too, and the last value wins.
+		if m.present(c.Args, name) || m.present(c.Command, name) {
+			add(name, validate.RuleDuplicate, "flag is already set in the base command or arguments")
 		}
 	}
 	for _, e := range out.Env {

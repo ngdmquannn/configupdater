@@ -61,7 +61,7 @@ func TestWorkloadsBySelector(t *testing.T) {
 	}
 	want := []Container{
 		{Kind: "Deployment", Name: "shop-a", Index: 0, Args: []string{"-port=8080"}, Image: "shop:1"},
-		{Kind: "Deployment", Name: "shop-b", Index: 1, Env: []string{"MODE"}, Refs: []string{"DB_URL", "PROFILE"}, Image: "shop:1"},
+		{Kind: "Deployment", Name: "shop-b", Index: 1, Command: []string{"/app", "--db=$(DB_URL)"}, Env: []string{"MODE"}, Refs: []string{"DB_URL", "PROFILE"}, Image: "shop:1"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Workloads =\n%+v\nwant\n%+v", got, want)

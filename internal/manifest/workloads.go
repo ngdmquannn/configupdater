@@ -15,13 +15,14 @@ import (
 // Container is one selected container in the built output: where it is and
 // what the base manifest already sets.
 type Container struct {
-	Kind  string   // workload kind
-	Name  string   // workload name
-	Index int      // position in spec.template.spec.containers
-	Args  []string // base arguments
-	Env   []string // base env names
-	Refs  []string // every $(NAME) in command, args and env values, sorted
-	Image string
+	Kind    string   // workload kind
+	Name    string   // workload name
+	Index   int      // position in spec.template.spec.containers
+	Command []string // base command
+	Args    []string // base arguments
+	Env     []string // base env names
+	Refs    []string // every $(NAME) in command, args and env values, sorted
+	Image   string
 }
 
 var refRE = regexp.MustCompile(`\$\(([A-Za-z_][A-Za-z0-9_]*)\)`)
@@ -68,7 +69,7 @@ func findContainer(obj map[string]any, name string) (Container, error) {
 		if m["name"] != name {
 			continue
 		}
-		c := Container{Index: i, Args: stringList(m["args"])}
+		c := Container{Index: i, Command: stringList(m["command"]), Args: stringList(m["args"])}
 		c.Image, _ = m["image"].(string)
 		refs := map[string]bool{}
 		addRefs := func(values []string) {
@@ -78,7 +79,7 @@ func findContainer(obj map[string]any, name string) (Container, error) {
 				}
 			}
 		}
-		addRefs(stringList(m["command"]))
+		addRefs(c.Command)
 		addRefs(c.Args)
 		envs, _ := m["env"].([]any)
 		for _, e := range envs {

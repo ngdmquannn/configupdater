@@ -92,7 +92,7 @@ func TestRenderReportsBaseConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, stdout, _ := runCmd(t, "render", "--config", exampleConfig, "--gitops", gitops, exampleAppConfig)
-	if code != exitViolations || !strings.Contains(stdout, "shard-1: dev/shard-1/ARENA_ENV: flag is already set in the base arguments") {
+	if code != exitViolations || !strings.Contains(stdout, "shard-1: dev/shard-1/ARENA_ENV: flag is already set in the base command or arguments") {
 		t.Fatalf("exit %d, stdout %q; want the duplicate", code, stdout)
 	}
 }
