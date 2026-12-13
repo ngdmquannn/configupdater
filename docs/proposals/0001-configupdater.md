@@ -435,6 +435,7 @@ Only the platform team should be able to create or edit `ConfigUpdater` objects;
 | Registry | Pull on the configuration and image repositories (referrers included). Not shared with the GitOps engine. |
 | Git | `write_repository` on one GitOps repository, Developer role, scoped by Secret annotations. Not shared with the GitOps engine. |
 | CI push | Push on the configuration repository only, available to protected branches only. |
+| CI image push | Push on the image repository, used only to attach flag schemas. Kept separate from the configuration push credential. |
 
 **Threats explicitly out of scope for v1alpha1.** Artifact provenance beyond registry access control (cosign verification is planned for `v1beta1`), and a malicious developer who changes flag defaults in code.
 
