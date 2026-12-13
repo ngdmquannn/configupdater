@@ -1,32 +1,46 @@
 # Jobs to add to an application's .gitlab-ci.yml.
 #
-# CONFIG_REPO      OCI repository for app-config artifacts
-# IMAGE            image repository built by the existing build job
-# ENV_PREFIX       dev, release, ...
-# REGISTRY_*       push credentials; mark them protected so only protected
-#                  branches can publish
+# CONFIG_REPO        OCI repository for app-config artifacts
+# IMAGE              image repository built by the existing build job
+# ENV_PREFIX         publishing stream for config tags: dev, release, ...
+# CONFIGUPDATER_URL  release archive that contains the configupdater CLI
+# REGISTRY_*         push credentials; mark them protected so only protected
+#                    branches can publish
 
 variables:
   ORAS_IMAGE: ghcr.io/oras-project/oras:v1.3.0
   APPCONFIG_TYPE: application/vnd.ngdmquannn.configupdater.appconfig.v1+yaml
   FLAGSCHEMA_TYPE: application/vnd.ngdmquannn.configupdater.flagschema.v1+json
 
-# The existing build job should only run when code changes. GitLab rules have
-# no negation, so list the code paths instead of excluding app-config.yaml.
+# The existing build job runs only when code changes. GitLab rules have no
+# negation, so list the code paths instead of excluding app-config.yaml. It
+# must export the pushed digest for the jobs below, for example with
+#   echo "IMAGE_DIGEST=$digest" >> build.env
+# and `artifacts: reports: dotenv: build.env`.
 build-image:
   rules:
     - changes: [cmd/**/*, internal/**/*, go.mod, go.sum, Dockerfile]
 
-# Produce the flag schema from the binary and check app-config.yaml against it
-# before the image is published. Catches flags that were removed from code but
-# are still set in app-config.yaml.
+# Build the flag schema from the new binary and check app-config.yaml against
+# it before the image is published. This catches a flag that was removed from
+# the code but is still set in app-config.yaml.
 flag-schema:
   stage: test
+  image: alpine:3.21
   needs: [build-image]
   rules:
-    - changes: [cmd/**/*, internal/**/*, go.mod, go.sum, Dockerfile, app-config.yaml]
+    - changes: [cmd/**/*, internal/**/*, go.mod, go.sum, Dockerfile]
+  before_script:
+    - apk add --no-cache curl jq
+    - curl -fsSL "$CONFIGUPDATER_URL" | tar -xz -C /usr/local/bin configupdater
   script:
-    - ./bin/shop-api -help 2>&1 | sed -nE 's/^  -([A-Za-z0-9._-]+).*/\1/p' | jq -R . | jq -s '{flags: .}' > flagschema.json
+    # Flags come from the binary's -help output. Go has no registry of the
+    # environment variables a program reads, so list those explicitly.
+    - >
+      ./bin/shop-api -help 2>&1
+      | sed -nE 's/^  -([A-Za-z0-9._-]+).*/\1/p'
+      | jq -R . | jq -s --argjson env '["FEATURE_GIFT_CARDS"]' '{flags: ., env: $env}'
+      > flagschema.json
     - configupdater lint --schema flagschema.json --container api app-config.yaml
   artifacts:
     paths: [flagschema.json]
@@ -40,7 +54,8 @@ attach-flag-schema:
       changes: [cmd/**/*, internal/**/*, go.mod, go.sum, Dockerfile]
   script:
     - oras login "$REGISTRY_HOST" -u "$REGISTRY_USER" -p "$REGISTRY_PASSWORD"
-    - oras attach "$IMAGE:${ENV_PREFIX}-${CI_COMMIT_SHORT_SHA}"
+    # Attach to the digest, not a tag: a tag can move, the digest can't.
+    - oras attach "$IMAGE@$IMAGE_DIGEST"
         --artifact-type "$FLAGSCHEMA_TYPE"
         "flagschema.json:$FLAGSCHEMA_TYPE"
 
