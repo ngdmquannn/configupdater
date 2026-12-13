@@ -1,6 +1,6 @@
 # Frequently asked questions
 
-These answers cover how ConfigUpdater handles secrets, restarts and rollbacks, and which tools and registries it works with. The [proposal](proposals/0001-configupdater.md) has the full design behind each answer.
+ConfigUpdater restarts pods on every change, never handles secret values, and works with OCI 1.1 registries, Kustomize and GitLab today. The [proposal](proposals/0001-configupdater.md) has the full design behind each answer.
 
 ## Why not put the flags in a ConfigMap and let the application read it?
 
@@ -36,7 +36,7 @@ Revert the change in the application repository. CI publishes a new artifact wit
 
 ## Does it replace argocd-image-updater?
 
-No. ConfigUpdater never changes images; it reads the deployed image only to check the configuration against it. Keep using whatever updates your images today.
+No. ConfigUpdater never changes images; it reads the image the GitOps repository deploys only to check the configuration against it. Keep using whatever updates your images today.
 
 ## Which registries work?
 
