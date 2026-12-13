@@ -1,15 +1,14 @@
 # The problem
 
-Most services carry a handful of values that are part of the application's
-behaviour rather than its infrastructure: a feature toggle, a cheat mode that
-must be off in production, a timeout tuned during a load test, the switch for
-next week's event. This page describes what changing one of those values
-costs in a typical GitOps setup, and why it goes wrong.
+Most services have a few values that belong to the application rather than the infrastructure it runs on: a feature toggle for a new checkout flow, a debug mode that must stay off in production, a timeout someone tuned during a load test. The developers who wrote the code know what these values do, but in a typical GitOps setup they're the people least able to change them. This page covers where these values end up today, what goes wrong, and what a fix has to provide.
 
-## Where these values end up
+## Where application values end up
 
-**In the deployment repository.** The value is an argument or an environment
-variable in a manifest that the platform team owns:
+Application-owned values end up in one of two places, and each has its own cost.
+
+### In the platform team's deployment repository
+
+The value is an argument or an environment variable in a manifest that the platform team owns, next to settings that belong to the infrastructure:
 
 ```yaml
 containers:
@@ -20,8 +19,7 @@ containers:
       - --checkout-v2=false              # application team, lives here anyway
 ```
 
-The application team cannot merge to that repository, so a one-line change
-becomes a request:
+The application team can't merge to that repository, so a one-line change turns into a request:
 
 ```mermaid
 sequenceDiagram
@@ -36,33 +34,31 @@ sequenceDiagram
     Dev->>Ops: ticket: "same for prod"
 ```
 
-The platform engineer reviewing it has no context on what `checkout-v2` does.
-The review is a formality, but it still costs a queue.
+The platform engineer who approves it doesn't know what `checkout-v2` does, so the review checks the YAML and nothing else. Both teams pay for the queue, and neither gets a meaningful review out of it.
 
-**In the image.** The value sits in a config file copied into the image at
-build time. Nobody files a ticket, but every change is a full pipeline run:
-compile, build, push, scan, canary. A one-character change goes through the
-same process as a release.
+### Baked into the image
+
+The other common answer is a config file copied into the image at build time. Nobody files a ticket, but changing `cart-ttl` from `30m` to `45m` now runs the whole pipeline: compile, build, push, scan, canary. The image tag changes for a release that contains no new code, and nothing in the tag tells you that only configuration changed.
 
 ## What goes wrong
 
-**The configuration gets ahead of the code.** A developer adds `--checkout-v2`
-to the manifest before the image that defines the flag is deployed. Programs
-built on Go's standard `flag` package refuse to start:
+Three problems follow from these setups.
 
-```
+### The configuration gets ahead of the code
+
+A developer adds `--checkout-v2` to the manifest on Monday, but the image that defines the flag is still in review and ships on Wednesday. In between, every new pod runs the old binary with the new flag, and programs built on Go's standard `flag` package refuse to start:
+
+```text
 flag provided but not defined: -checkout-v2
 Usage of /app/api:
   ...
 ```
 
-The pod crash-loops until someone reverts the manifest or the new image
-arrives. The same happens in reverse when code removes a flag that the
-manifest still sets.
+The process exits with status 2, the new pods stay in `CrashLoopBackOff`, and the rollout stalls until someone reverts the manifest or the new image ships. Removing a flag breaks the same way in reverse: the code drops it, the manifest still sets it, and the next image crash-loops.
 
-**Secrets get listed by hand.** Some servers read runtime variables only from
-repeated arguments, for example `--var NAME=value`. A value stored in a secret
-manager still has to be wired through the manifest:
+### Secret references are written by hand
+
+Some servers read runtime variables only from repeated arguments such as `--var NAME=value`. Even a value that's already in a secret manager has to be listed in the manifest, one pair per variable:
 
 ```yaml
 args:
@@ -70,28 +66,23 @@ args:
   - ARENA_PAYMENT_KEY=$(ARENA_PAYMENT_KEY)
   - --var
   - ARENA_SHARD_ID=$(ARENA_SHARD_ID)
-  # ...one pair per variable
+  # ...and so on
 ```
 
-Each new variable is another ticket, and a typo silently passes the literal
-string `$(ARENA_PAYMENT_KEY)` to the application.
+Every new variable is another ticket, and a typo in a reference fails silently. If `ARENA_PAYMNET_KEY` doesn't exist in the container, Kubernetes doesn't expand the reference, and the application receives the literal string `$(ARENA_PAYMNET_KEY)`.
 
-**Environments drift.** The same flag is set in five places (dev, staging,
-production, one overlay per region). Every change is copied by hand, and
-sooner or later one copy is missed.
+### Copies drift between environments
 
-## What a fix needs to provide
+The same flag is set in dev, staging, production and one overlay per region. Someone copies each change by hand and eventually misses one, which shows up as a bug that only reproduces in one region.
 
-- Application developers change their own values, without a ticket and
-  without an image build.
-- The platform team still decides *which* values can be changed this way and
-  *where* they are applied, and keeps a review step for protected
-  environments.
-- A configuration never reaches a pod whose binary does not understand it.
-- Git remains the record of what runs where, so audit, diff and rollback keep
-  working.
-- Secrets stay where they are.
+## What a fix has to provide
 
-configupdater is an attempt at exactly that list. See [Concepts](concepts.md)
-for how it works and the [proposal](proposals/0001-configupdater.md) for the
-full design.
+A fix has to meet these requirements:
+
+- Application developers change their own values without a ticket, and without an image build when only values change.
+- The platform team still decides which values can be changed this way and where they're applied, and keeps a review step for protected environments.
+- A configuration never reaches a pod whose binary doesn't understand it.
+- Git remains the record of what runs where, so audit, diff and rollback keep working the way they do today.
+- Secret values stay in the secret store and never pass through the new tooling.
+
+ConfigUpdater is designed against that list. [Concepts](concepts.md) defines the resources and files involved, and the [proposal](proposals/0001-configupdater.md) has the full design.
