@@ -49,27 +49,36 @@ func Check(p v1alpha1.Policy, workload string, w appconfig.WorkloadConfig, envMo
 	return out
 }
 
-// reject returns why the list rejects name, or "" when it allows it.
+// reject returns why the list rejects name, or "" when it allows it. Deny
+// globs also ignore case and treat "-" and "_" alike, because flag
+// libraries such as pflag and Viper often normalise names that way; allow
+// globs stay exact so they never allow more than written.
 func (l list) reject(name string) string {
 	switch {
-	case l.matchesAny(l.deny, name):
+	case matchesAny(l.deny, name, foldName):
 		return "denied by the ConfigUpdater policy"
-	case !l.matchesAny(l.allow, name):
+	case !matchesAny(l.allow, name, l.allowFold()):
 		return "not allowed by " + l.field + " in the ConfigUpdater policy"
 	}
 	return ""
 }
 
-func (l list) matchesAny(globs []string, name string) bool {
+func (l list) allowFold() func(string) string {
 	if l.ignoreCase {
-		name = strings.ToUpper(name)
+		return strings.ToUpper
 	}
+	return func(s string) string { return s }
+}
+
+func foldName(s string) string {
+	return strings.ReplaceAll(strings.ToUpper(s), "-", "_")
+}
+
+func matchesAny(globs []string, name string, fold func(string) string) bool {
+	name = fold(name)
 	for _, g := range globs {
-		if l.ignoreCase {
-			g = strings.ToUpper(g)
-		}
 		// Globs are validated when the ConfigUpdater is loaded.
-		if ok, _ := path.Match(g, name); ok {
+		if ok, _ := path.Match(fold(g), name); ok {
 			return true
 		}
 	}

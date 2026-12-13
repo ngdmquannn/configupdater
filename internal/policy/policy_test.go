@@ -68,3 +68,10 @@ func TestEnvModeChecksFlagsAgainstEnvLists(t *testing.T) {
 	check(t, p, appconfig.WorkloadConfig{Flags: map[string]string{"FEATURE_X": "1", "debug": "1"}}, true, "debug")
 	check(t, p, appconfig.WorkloadConfig{Flags: map[string]string{"FEATURE_X": "1", "debug": "1"}}, false)
 }
+
+func TestDenyIgnoresCaseAndSeparators(t *testing.T) {
+	p := v1alpha1.Policy{AllowFlags: []string{"*"}, DenyFlags: []string{"ARENA_SHARD_ID", "admin-*"}}
+	check(t, p, appconfig.WorkloadConfig{Flags: map[string]string{
+		"ARENA_SHARD_Id": "1", "arena-shard-id": "1", "ADMIN_API": "1", "debug": "1",
+	}}, false, "ADMIN_API", "ARENA_SHARD_Id", "arena-shard-id")
+}
