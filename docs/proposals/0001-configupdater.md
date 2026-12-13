@@ -8,10 +8,9 @@ last-updated: 2026-12-13
 api-version: configupdater.ngdmquannn.github.io/v1alpha1
 ---
 
-# ConfigUpdater: application flags delivered as OCI artifacts, written back to Git
+# ConfigUpdater: app-owned runtime configuration delivered as OCI artifacts, written back to Git
 
-The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted
-as described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted as described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
 ## Table of Contents
 
@@ -45,72 +44,35 @@ as described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
 ## Summary
 
-Application developers own a set of runtime flags, arguments and environment
-variables that belong to application logic rather than to infrastructure:
-feature toggles, event switches, cheat or debug modes, timeouts. In a typical
-GitOps setup these values live in the deployment repository, which the
-platform team owns, so changing a single flag means a ticket. When the values
-are baked into the image instead, changing one means a full image build.
+Application developers own a set of runtime flags, arguments and environment variables that belong to application logic rather than to infrastructure: feature toggles, event switches, cheat or debug modes, timeouts. In a typical GitOps setup these values live in the deployment repository, which the platform team owns, so changing a single flag means a ticket. When the values are baked into the image instead, changing one means a full image build.
 
-ConfigUpdater moves these values back to the application repository. Developers
-declare them in an `app-config.yaml` file. CI publishes the file as an OCI
-artifact next to the image. A Kubernetes controller, modelled on
-[argocd-image-updater](https://github.com/argoproj-labs/argocd-image-updater),
-watches the artifact, validates it, and writes it back to the GitOps
-repository as a Kustomize Component, either as a direct commit or as a pull
-request. The GitOps engine (Argo CD, Flux) then rolls the change out as usual.
+ConfigUpdater moves these values back to the application repository. Developers declare them in an `app-config.yaml` file. CI publishes the file as an OCI artifact next to the image. A Kubernetes controller, modelled on [argocd-image-updater](https://github.com/argoproj-labs/argocd-image-updater), watches the artifact, validates it, and writes it back to the GitOps repository as a Kustomize Component, either as a direct commit or as a pull request. The GitOps engine (Argo CD, Flux) then rolls the change out as usual.
 
-Before writing anything, the controller checks that every flag in the new
-configuration is understood by the image that is currently deployed. It reads
-this from a *flag schema* that CI attaches to the image as an OCI referrer.
+Before writing anything, the controller checks that every flag in the new configuration is understood by the image that is currently deployed. It reads this from a *flag schema* that CI attaches to the image as an OCI referrer.
 
 ## Motivation
 
-- Flag changes are application changes, but they are reviewed and merged by
-  people who do not own the application.
-- Rebuilding an image to flip a flag is slow and wasteful, and it couples two
-  release cadences that have no reason to be coupled.
-- Some servers only read runtime variables from repeated arguments such as
-  `--var NAME=value`. Even values stored in a secret manager then have to be
-  listed one by one in the manifest as `--var NAME=$(NAME)`, and every new
-  variable is another manifest change.
-- Go programs that use the standard `flag` package exit with status 2 on an
-  unknown flag. A configuration that gets ahead of the image does not degrade
-  gracefully; it crash-loops.
+- Flag changes are application changes, but they are reviewed and merged by people who do not own the application.
+- Rebuilding an image to flip a flag is slow and wasteful, and it couples two release cadences that have no reason to be coupled.
+- Some servers only read runtime variables from repeated arguments such as `--var NAME=value`. Even values stored in a secret manager then have to be listed one by one in the manifest as `--var NAME=$(NAME)`, and every new variable is another manifest change.
+- Go programs that use the standard `flag` package exit with status 2 on an unknown flag. A configuration that gets ahead of the image does not degrade gracefully; it crash-loops.
 
 ### Goals
 
-- Developers can add, change and remove application flags without a ticket,
-  and without an image build when only values change.
-- Configuration has its own version stream, independent of the image, with an
-  automated compatibility check against the deployed image.
-- Git stays the source of truth: every change is a commit, audit and rollback
-  work as they already do, and the GitOps engine's self-heal never fights the
-  controller.
-- Protected environments receive changes as pull requests with a readable,
-  controller-generated diff.
-- Developers cannot touch infrastructure (images, resources, addresses,
-  credentials) through this channel, and cannot read secrets they could not
-  read before.
+- Developers can add, change and remove flags, arguments and environment variables without a ticket, and without an image build when only values change.
+- Configuration has its own version stream, independent of the image, with an automated compatibility check against the deployed image.
+- Git stays the source of truth: every change is a commit, audit and rollback work as they already do, and the GitOps engine's self-heal never fights the controller.
+- Protected environments receive changes as pull requests with a readable, controller-generated diff.
+- Developers cannot touch infrastructure (images, resources, addresses, credentials) through this channel, and cannot read secrets they could not read before.
 
 ### Non-Goals
 
-- **Image updates.** Use argocd-image-updater, Flux image automation or your
-  CI. ConfigUpdater reads the deployed image; it never changes it.
-- **Configuration files and game data** (large JSON or tuning bundles). These
-  are better served by mounting OCI artifacts as
-  [image volumes](https://kubernetes.io/docs/tasks/configure-pod-container/image-volumes/)
-  and may be covered by a later proposal.
-- **Hot reload.** A flag change is a pod template change and therefore a
-  rolling restart.
-- **Secret values.** Secrets stay in the existing secret store. ConfigUpdater
-  can reference a secret by name (see `passthrough`) but never handles a value.
-- Deployment targets outside Kubernetes, such as Docker Compose. Without a
-  GitOps engine there is nothing to sync a write-back commit, so the model
-  does not carry over.
-- Webhooks, a UI, multi-cluster fan-out. Signature verification, GitHub pull
-  requests and Helm values write-back are planned for later releases (see
-  [Graduation Criteria](#graduation-criteria)).
+- **Image updates.** Use argocd-image-updater, Flux image automation or your CI. ConfigUpdater reads the deployed image; it never changes it.
+- **Configuration files and game data** (large JSON or tuning bundles). These are better served by mounting OCI artifacts as [image volumes](https://kubernetes.io/docs/tasks/configure-pod-container/image-volumes/) and may be covered by a later proposal.
+- **Hot reload.** A flag change is a pod template change and therefore a rolling restart.
+- **Secret values.** Secrets stay in the existing secret store. ConfigUpdater can reference a secret by name (see `passthrough`) but never handles a value.
+- Deployment targets outside Kubernetes, such as Docker Compose. Without a GitOps engine there is nothing to sync a write-back commit, so the model does not carry over.
+- Webhooks, a UI, multi-cluster fan-out. Signature verification, GitHub pull requests and Helm values write-back are planned for later releases (see [Graduation Criteria](#graduation-criteria)).
 
 ## Proposal
 
@@ -118,62 +80,31 @@ this from a *flag schema* that CI attaches to the image as an OCI referrer.
 
 #### Story 1: Flip an existing flag in a development environment
 
-A developer changes `ARENA_LOADTEST: "off"` to `"on"` and commits only
-`app-config.yaml`. CI skips the image build and pushes
-`app-config:dev-1043-e5f6a7b8`. Within one reconcile interval the controller
-renders the change into every `shard-*/app-config/` directory and commits it.
-Argo CD syncs and the shards restart with the new value.
+A developer changes `ARENA_LOADTEST: "off"` to `"on"` and commits only `app-config.yaml`. CI skips the image build and pushes `app-config:dev-1043-e5f6a7b8`. Within one reconcile interval the controller renders the change into every `shard-*/app-config/` directory and commits it. Argo CD syncs and the shards restart with the new value.
 
 #### Story 2: Introduce a new flag together with the code that reads it
 
-A commit adds the `-checkout-v2` flag to a Go service and sets it in
-`app-config.yaml`. CI builds the image, attaches a flag schema that contains
-`checkout-v2`, and pushes the configuration. The controller sees that the
-deployed image does not know `checkout-v2` yet, reports
-`Ready=False, reason=SchemaMismatch`, and writes nothing. Once the image
-updater deploys the new image, the next reconcile passes the check and the
-configuration is committed. The old image never receives the new flag.
+A commit adds the `-checkout-v2` flag to a Go service and sets it in `app-config.yaml`. CI builds the image, attaches a flag schema that contains `checkout-v2`, and pushes the configuration. The controller sees that the deployed image does not know `checkout-v2` yet, reports `Ready=False, reason=SchemaMismatch`, and writes nothing. Once the image updater deploys the new image, the next reconcile passes the check and the configuration is committed. The old image never receives the new flag.
 
 #### Story 3: Enable a flag in production
 
-The production `ConfigUpdater` uses `mode: PullRequest`. The controller pushes
-the rendered change to `configupdater/<name>` and opens a merge request whose
-description it generates entirely itself: old and new configuration digests, a
-per-workload diff (`~ checkout-v2: "false" -> "true"`), the result of the schema
-check, and a note that merging restarts pods. A platform engineer merges it.
+The production `ConfigUpdater` uses `mode: PullRequest`. The controller pushes the rendered change to `configupdater/<name>` and opens a merge request whose description it generates entirely itself: old and new configuration digests, a per-workload diff (`~ checkout-v2: "false" -> "true"`), the result of the schema check, and a note that merging restarts pods. A platform engineer merges it.
 
 #### Story 4: Pass a secret to the application without editing the manifest
 
-The server reads its variables only from `--var NAME=value` arguments. A
-developer needs `ARENA_PAYMENT_KEY`, which already exists in the secret store
-and is projected into the pod through `envFrom`. They add the name to
-`passthrough`. The controller renders
-`--var ARENA_PAYMENT_KEY=$(ARENA_PAYMENT_KEY)` and the kubelet expands it at
-container start. The name must match `policy.allowPassthrough`, so the
-developer cannot expose other keys from the same secret, such as the database
-password.
+The server reads its variables only from `--var NAME=value` arguments. A developer needs `ARENA_PAYMENT_KEY`, which already exists in the secret store and is projected into the pod through `envFrom`. They add the name to `passthrough`. The controller renders `--var ARENA_PAYMENT_KEY=$(ARENA_PAYMENT_KEY)` and the kubelet expands it at container start. The name must match `policy.allowPassthrough`, so the developer cannot expose other keys from the same secret, such as the database password.
 
 #### Story 5: Stop the controller during an incident
 
-An operator sets `spec.suspend: true`. The controller stops writing and keeps
-reporting status. The operator reverts the offending commit in the GitOps
-repository and resumes once a fixed configuration has been published.
+An operator sets `spec.suspend: true`. The controller stops writing and keeps reporting status. The operator reverts the offending commit in the GitOps repository and resumes once a fixed configuration has been published.
 
 ### Notes, Constraints and Caveats
 
-- No cluster feature gates are required; the controller only talks to the
-  registry and to Git.
-- The registry MUST implement the OCI 1.1 referrers API (for example Harbor
-  2.8 or later). Copying images with tools that drop referrers (for example
-  `skopeo copy`) loses the flag schema; promote with `oras cp -r`.
-- Values are rendered verbatim. The controller does not translate booleans:
-  if the application only treats `"on"` as enabled, write `"on"`.
-- Removing a flag needs two steps: remove it from `app-config.yaml` first and
-  from the code afterwards. Otherwise the image updater may deploy an image
-  that no longer knows a flag the configuration still sets. The `lint` command
-  in CI catches this before the image is published (see [CI contract](#ci-contract)).
-- The pull request gate is a review aid, not a security boundary. A developer
-  can always change a flag's default in code and ship it as an image update.
+- No cluster feature gates are required; the controller only talks to the registry and to Git.
+- The registry MUST implement the OCI 1.1 referrers API (for example Harbor 2.8 or later). Copying images with tools that drop referrers (for example `skopeo copy`) loses the flag schema; promote with `oras cp -r`.
+- Values are rendered verbatim. The controller does not translate booleans: if the application only treats `"on"` as enabled, write `"on"`.
+- Removing a flag needs two steps: remove it from `app-config.yaml` first and from the code afterwards. Otherwise the image updater may deploy an image that no longer knows a flag the configuration still sets. The `lint` command in CI catches this before the image is published (see [CI contract](#ci-contract)).
+- The pull request gate is a review aid, not a security boundary. A developer can always change a flag's default in code and ship it as an image update.
 
 ### Risks and Mitigations
 
@@ -229,8 +160,7 @@ sequenceDiagram
 
 ### AppConfig file format
 
-`app-config.yaml` lives at the root of the application repository. It is a file
-format read by the controller, not a cluster resource.
+`app-config.yaml` lives at the root of the application repository. It is a file format read by the controller, not a cluster resource.
 
 ```yaml
 apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
@@ -262,16 +192,11 @@ overrides:                    # keyed by spec.environment
 | `env` | map[string]scalar | Added to the container's `env`. Add-only. |
 | `passthrough` | []string | Names whose values already exist in the pod environment (typically from `envFrom` a secret). Rendered like a flag whose value is `$(NAME)`. |
 
-Values are scalars. They are rendered from their source text, so `"on"`, `on`
-and `"5000"` render as `on`, `on` and `5000`. The file is parsed as YAML 1.2,
-which means `on`, `yes` and `no` stay strings. Rendered arguments are sorted by
-name so that output is stable.
+Values are scalars. They are rendered from their source text, so `"on"`, `on` and `"5000"` render as `on`, `on` and `5000`. The file is parsed as YAML 1.2, which means `on`, `yes` and `no` stay strings. Rendered arguments are sorted by name so that output is stable.
 
 ### ConfigUpdater API
 
-`ConfigUpdater` is a namespaced resource in
-`configupdater.ngdmquannn.github.io/v1alpha1`. The controller only watches its
-own namespace (`configupdater-system` by default).
+`ConfigUpdater` is a namespaced resource in `configupdater.ngdmquannn.github.io/v1alpha1`. The controller only watches its own namespace (`configupdater-system` by default).
 
 ```yaml
 apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
@@ -338,8 +263,7 @@ spec:
 | `interval` | duration | no | `2m` | Reconcile period. |
 | `suspend` | bool | no | `false` | Stop writing; keep updating status. |
 
-Secret references have no namespace field: Secrets are always read from the
-controller namespace.
+Secret references have no namespace field: Secrets are always read from the controller namespace.
 
 Common `argTemplate` values:
 
@@ -350,9 +274,7 @@ Common `argTemplate` values:
 | JVM system properties | `["-D{name}={value}"]` | `-Dcart.ttl=30m` |
 | Repeated key/value option | `["--var", "{name}={value}"]` | `--var`, `ARENA_ENV=dev` |
 
-The template is set by the platform team in the `ConfigUpdater`, never by the
-`AppConfig`, and is also used to recognise flags that already exist in the base
-arguments.
+The template is set by the platform team in the `ConfigUpdater`, never by the `AppConfig`, and is also used to recognise flags that already exist in the base arguments.
 
 #### Status
 
@@ -379,16 +301,11 @@ The controller sets a single `Ready` condition, in the style of Flux:
 | False | `GuardrailViolation` | The CR asks for something the controller guardrails forbid. |
 | False | `SourceError` / `RenderError` / `GitError` | Registry, rendering or Git failure. |
 
-Every transition to a failing reason also emits an Event whose message names
-the workload and the offending key.
+Every transition to a failing reason also emits an Event whose message names the workload and the offending key.
 
 ### Controller guardrails
 
-A `ConfigUpdater` chooses which repository and branch the controller writes to
-with credentials it holds. Writing a CR is therefore a privileged action, and
-the controller enforces limits that no CR can override. They are set by
-whoever installs the controller, through flags or a ConfigMap in the controller
-namespace:
+A `ConfigUpdater` chooses which repository and branch the controller writes to with credentials it holds. Writing a CR is therefore a privileged action, and the controller enforces limits that no CR can override. They are set by whoever installs the controller, through flags or a ConfigMap in the controller namespace:
 
 | Setting | Effect |
 |---|---|
@@ -397,9 +314,7 @@ namespace:
 | `protectedBranches` | Glob list. Matching branches are written only through pull requests. |
 | `watchNamespace` | Only CRs in this namespace are reconciled. Defaults to the controller namespace. |
 
-Git credential Secrets MUST be annotated with the repositories and branches
-they may be used for. A CR that references a Secret outside its scope is
-rejected with `GuardrailViolation`:
+Git credential Secrets MUST be annotated with the repositories and branches they may be used for. A CR that references a Secret outside its scope is rejected with `GuardrailViolation`:
 
 ```yaml
 metadata:
@@ -416,10 +331,7 @@ metadata:
      --artifact-type application/vnd.ngdmquannn.configupdater.appconfig.v1+yaml \
      app-config.yaml:application/vnd.ngdmquannn.configupdater.appconfig.v1+yaml
    ```
-   The sequence number MUST increase monotonically per repository (a CI
-   pipeline counter works). Push credentials SHOULD only be available to jobs
-   on protected branches, and the registry SHOULD enforce tag immutability on
-   this repository.
+   The sequence number MUST increase monotonically per repository (a CI pipeline counter works). Push credentials SHOULD only be available to jobs on protected branches, and the registry SHOULD enforce tag immutability on this repository.
 2. **Skip the image build** when nothing but `app-config.yaml` changed.
 3. **Attach a flag schema** to every image that is built:
    ```sh
@@ -427,14 +339,8 @@ metadata:
      --artifact-type application/vnd.ngdmquannn.configupdater.flagschema.v1+json \
      flagschema.json:application/vnd.ngdmquannn.configupdater.flagschema.v1+json
    ```
-   `flagschema.json` lists what the binary understands:
-   `{"flags": ["checkout-v2", ...], "env": ["FEATURE_NEW_LOBBY", ...]}`.
-   How it is produced is up to the project: parse the output of `-help` for Go
-   programs, export a constant list from the code, and so on.
-4. **Lint before publishing the image**:
-   `configupdater lint --schema flagschema.json app-config.yaml` fails when the
-   configuration sets something the new binary does not declare. This catches
-   the flag-removal case before the image updater can deploy it.
+   `flagschema.json` lists what the binary understands: `{"flags": ["checkout-v2", ...], "env": ["FEATURE_NEW_LOBBY", ...]}`. How it is produced is up to the project: parse the output of `-help` for Go programs, export a constant list from the code, and so on.
+4. **Lint before publishing the image**: `configupdater lint --schema flagschema.json app-config.yaml` fails when the configuration sets something the new binary does not declare. This catches the flag-removal case before the image updater can deploy it.
 
 ### Reconciliation
 
@@ -460,88 +366,46 @@ else: render <dir>/app-config/ for every directory
       if the tree changed: commit (Direct) or update the pull request
 ```
 
-Failures are all-or-nothing per `ConfigUpdater`, so the target branch always
-reflects exactly one configuration digest. Because the schema check reads the
-image from the built output, a later image update re-triggers the check without
-any coordination with the image updater.
+Failures are all-or-nothing per `ConfigUpdater`, so the target branch always reflects exactly one configuration digest. Because the schema check reads the image from the built output, a later image update re-triggers the check without any coordination with the image updater.
 
 ### Rendering and write-back
 
-- The controller owns `<dir>/app-config/` and nothing else. The directory is a
-  Kustomize `Component`: a `kustomization.yaml` plus one JSON 6902 patch per
-  workload. The platform team enables it once per overlay with
-  `components: [app-config]`.
-- Writing a Component is one implementation of an internal write-back
-  interface. Writing to Helm values files, planned for `v1beta1`, will be a
-  second one; the reconciliation and validation steps stay the same.
-- Each patch starts with a `test` operation that pins the container name at
-  the resolved index, followed by `add` operations that append to `args` or
-  `env` (creating the list first when the base has none). If someone reorders
-  containers, the build fails loudly instead of patching the wrong container.
-  Strategic merge is not used because it cannot merge `env` by name on custom
-  resources such as `Rollout`.
-- The tree is rendered from scratch on every reconcile. If the output is
-  byte-identical, nothing is committed.
-- The controller MUST refuse to write through symlinks, MUST refuse target
-  paths that are absolute or contain `..`, and MUST build with remote
-  resources disabled.
-- Commits are authored by a dedicated identity (for example
-  `configupdater[bot]`) and titled `config(<name>): <tag>`.
+- The controller owns `<dir>/app-config/` and nothing else. The directory is a Kustomize `Component`: a `kustomization.yaml` plus one JSON 6902 patch per workload. The platform team enables it once per overlay with `components: [app-config]`.
+- Writing a Component is one implementation of an internal write-back interface. Writing to Helm values files, planned for `v1beta1`, will be a second one; the reconciliation and validation steps stay the same.
+- Each patch starts with a `test` operation that pins the container name at the resolved index, followed by `add` operations that append to `args` or `env` (creating the list first when the base has none). If someone reorders containers, the build fails loudly instead of patching the wrong container. Strategic merge is not used because it cannot merge `env` by name on custom resources such as `Rollout`.
+- The tree is rendered from scratch on every reconcile. If the output is byte-identical, nothing is committed.
+- The controller MUST refuse to write through symlinks, MUST refuse target paths that are absolute or contain `..`, and MUST build with remote resources disabled.
+- Commits are authored by a dedicated identity (for example `configupdater[bot]`) and titled `config(<name>): <tag>`.
 
 ### Pull request mode
 
-- There is at most one open merge request per `ConfigUpdater`, from the fixed
-  branch `configupdater/<metadata.name>`. Newer configurations force-push that
-  branch.
-- With GitLab, the merge request is created and updated through
-  [push options](https://docs.gitlab.com/ee/user/project/push_options.html),
-  so the bot needs only a Developer token with `write_repository`, not `api`.
-- Title and description are built from controller-generated text only:
-  digests, the source commit SHA, the per-workload diff, the schema check
-  result. Developer-controlled text such as commit messages is never included,
-  which rules out quick-action injection.
+- There is at most one open merge request per `ConfigUpdater`, from the fixed branch `configupdater/<metadata.name>`. Newer configurations force-push that branch.
+- With GitLab, the merge request is created and updated through [push options](https://docs.gitlab.com/ee/user/project/push_options.html), so the bot needs only a Developer token with `write_repository`, not `api`.
+- Title and description are built from controller-generated text only: digests, the source commit SHA, the per-workload diff, the schema check result. Developer-controlled text such as commit messages is never included, which rules out quick-action injection.
 - A merge request closed without merging is not reopened for the same digest.
-- The `configupdater/*` branches SHOULD be protected so that only the bot can
-  push to them.
+- The `configupdater/*` branches SHOULD be protected so that only the bot can push to them.
 
 ### Validation rules
 
 These always apply and cannot be relaxed by `policy`:
 
-- Names: flags and passthrough MUST match `^[A-Za-z0-9][A-Za-z0-9._-]*$`; env
-  names MUST match `^[A-Za-z_][A-Za-z0-9_]*$`. A leading dash is rejected
-  rather than stripped, so the same name is used for policy checks, duplicate
-  detection and rendering.
-- Values: at most 256 bytes; no control characters, no bidirectional
-  formatting characters, no `$(`.
-- Limits: at most 64 entries per workload, 8 KiB of rendered patch per
-  workload, 64 KiB per artifact. YAML anchors and aliases are rejected.
-- Duplicates: a flag already present in the base arguments (parsed according
-  to `argTemplate`) or an env name already present in the base container is
-  rejected. The controller only adds.
-- Env collisions: an env name MUST NOT equal any passthrough name or any
-  `$(NAME)` referenced anywhere in the container.
-- Reserved env names are always rejected, including `LD_*`, `DYLD_*`,
-  `*_PROXY`, `SSL_CERT_*`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`,
-  `_JAVA_OPTIONS`, `NODE_OPTIONS`, `GODEBUG`, `PATH` and `HOME`.
-- Values that look like credentials (common token prefixes, private key
-  headers) are rejected. This is a safety net; the primary control is a secret
-  scanner in CI.
+- Names: flags and passthrough MUST match `^[A-Za-z0-9][A-Za-z0-9._-]*$`; env names MUST match `^[A-Za-z_][A-Za-z0-9_]*$`. A leading dash is rejected rather than stripped, so the same name is used for policy checks, duplicate detection and rendering.
+- Values: at most 256 bytes; no control characters, no bidirectional formatting characters, no `$(`.
+- Limits: at most 64 entries per workload, 8 KiB of rendered patch per workload, 64 KiB per artifact. YAML anchors and aliases are rejected.
+- Duplicates: a flag already present in the base arguments (parsed according to `argTemplate`) or an env name already present in the base container is rejected. The controller only adds.
+- Env collisions: an env name MUST NOT equal any passthrough name or any `$(NAME)` referenced anywhere in the container.
+- Reserved env names are always rejected, including `LD_*`, `DYLD_*`, `*_PROXY`, `SSL_CERT_*`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, `NODE_OPTIONS`, `GODEBUG`, `PATH` and `HOME`.
+- Values that look like credentials (common token prefixes, private key headers) are rejected. This is a safety net; the primary control is a secret scanner in CI.
 
 ### Rollback and suspend
 
-- The normal rollback is a roll-forward: revert the change in the application
-  repository, CI publishes a new artifact, the controller applies it.
-- `spec.suspend: true` stops all writes. Operators can then revert the GitOps
-  repository by hand without the controller undoing it.
-- Pinning a specific artifact is intentionally not supported in `v1alpha1`;
-  it tends to be forgotten. It can be revisited based on feedback.
+- The normal rollback is a roll-forward: revert the change in the application repository, CI publishes a new artifact, the controller applies it.
+- `spec.suspend: true` stops all writes. Operators can then revert the GitOps repository by hand without the controller undoing it.
+- Pinning a specific artifact is intentionally not supported in `v1alpha1`; it tends to be forgotten. It can be revisited based on feedback.
 
 ### Security model
 
-**Placement and RBAC.** The controller runs in its own namespace. It needs no
-ClusterRole at runtime and no access to application namespaces, because it
-only reads from the registry and writes to Git:
+**Placement and RBAC.** The controller runs in its own namespace. It needs no ClusterRole at runtime and no access to application namespaces, because it only reads from the registry and writes to Git:
 
 ```yaml
 rules:
@@ -562,8 +426,7 @@ rules:
     verbs: ["get", "create", "update"]
 ```
 
-Only the platform team should be able to create or edit `ConfigUpdater`
-objects; developers may be granted read access to see status.
+Only the platform team should be able to create or edit `ConfigUpdater` objects; developers may be granted read access to see status.
 
 **Credentials.**
 
@@ -573,23 +436,17 @@ objects; developers may be granted read access to see status.
 | Git | `write_repository` on one GitOps repository, Developer role, scoped by Secret annotations. Not shared with the GitOps engine. |
 | CI push | Push on the configuration repository only, available to protected branches only. |
 
-**Threats explicitly out of scope for v1alpha1.** Artifact provenance beyond
-registry access control (cosign verification is planned for `v1beta1`), and a
-malicious developer who changes flag defaults in code.
+**Threats explicitly out of scope for v1alpha1.** Artifact provenance beyond registry access control (cosign verification is planned for `v1beta1`), and a malicious developer who changes flag defaults in code.
 
 ### Observability
 
-- Structured logs for every decision: CR, artifact tag and digest, rendered
-  diff hash, outcome, commit SHA or merge request URL.
-- Prometheus metrics: `configupdater_reconcile_total{result}`,
-  `configupdater_ready{name}`, `configupdater_schema_mismatch{name}`.
+- Structured logs for every decision: CR, artifact tag and digest, rendered diff hash, outcome, commit SHA or merge request URL.
+- Prometheus metrics: `configupdater_reconcile_total{result}`, `configupdater_ready{name}`, `configupdater_schema_mismatch{name}`.
 - Events on every failing transition.
 
 ### Distribution and installation
 
-One container image, `ghcr.io/ngdmquannn/configupdater`, built for
-`linux/amd64` and `linux/arm64` on a distroless non-root base. It contains a
-single binary with three subcommands:
+One container image, `ghcr.io/ngdmquannn/configupdater`, built for `linux/amd64` and `linux/arm64` on a distroless non-root base. It contains a single binary with three subcommands:
 
 | Command | Used by | Purpose |
 |---|---|---|
@@ -597,11 +454,9 @@ single binary with three subcommands:
 | `configupdater lint` | application CI | Validates `app-config.yaml` and checks it against a flag schema. |
 | `configupdater render` | developers, CI | Renders the Component for a `ConfigUpdater` and a local checkout of the GitOps repository, so a change can be previewed before it is published. |
 
-The same binary is published as archives on GitHub releases for people who
-prefer not to run CI jobs in a container.
+The same binary is published as archives on GitHub releases for people who prefer not to run CI jobs in a container.
 
-**Helm chart.** Published as an OCI artifact at
-`oci://ghcr.io/ngdmquannn/charts/configupdater`:
+**Helm chart.** Published as an OCI artifact at `oci://ghcr.io/ngdmquannn/charts/configupdater`:
 
 ```sh
 helm install configupdater oci://ghcr.io/ngdmquannn/charts/configupdater \
@@ -610,10 +465,7 @@ helm install configupdater oci://ghcr.io/ngdmquannn/charts/configupdater \
   --set-json 'guardrails.allowedGitHosts=["git.example.com"]'
 ```
 
-The chart installs the CRD, a Deployment, a ServiceAccount, the Role and
-RoleBinding from the [security model](#security-model) (namespace-scoped, in
-the release namespace), a ConfigMap with the guardrails, and a metrics Service.
-Main values:
+The chart installs the CRD, a Deployment, a ServiceAccount, the Role and RoleBinding from the [security model](#security-model) (namespace-scoped, in the release namespace), a ConfigMap with the guardrails, and a metrics Service. Main values:
 
 ```yaml
 image:
@@ -633,76 +485,42 @@ metrics:
 resources: {}
 ```
 
-Pods run with the `restricted` Pod Security Standard: non-root, read-only root
-filesystem, no privilege escalation, all capabilities dropped, `RuntimeDefault`
-seccomp profile.
+Pods run with the `restricted` Pod Security Standard: non-root, read-only root filesystem, no privilege escalation, all capabilities dropped, `RuntimeDefault` seccomp profile.
 
-**Plain manifests.** Each release also attaches a rendered `install.yaml` for
-`kubectl apply` or use as a remote Kustomize base.
+**Plain manifests.** Each release also attaches a rendered `install.yaml` for `kubectl apply` or use as a remote Kustomize base.
 
-**Supply chain.** Images, the chart and release archives are signed with
-cosign keyless signing from the release workflow, and an SBOM is attached to
-each image.
+**Supply chain.** Images, the chart and release archives are signed with cosign keyless signing from the release workflow, and an SBOM is attached to each image.
 
 ### Test Plan
 
-- **Unit**: rendering for `Env` and for each `argTemplate` shape, including passthrough; overrides
-  merge; YAML 1.2 parsing (`on` stays a string); every validation rule,
-  including leading dashes, case-insensitive env matching, reserved names and
-  env collisions; tag ordering by `seq`; schema check outcomes, including
-  missing and duplicate schemas.
-- **Kustomize**: generated Components build against fixtures for Deployment and
-  Rollout, with and without existing `args`/`env`; the `test` operation fails
-  when containers are reordered; symlinks, `..` and remote resources are
-  refused.
-- **Controller** (envtest): conditions and reasons, Events, `suspend`, glob
-  targets picking up new directories, guardrail violations.
-- **End to end** (kind + zot or Harbor + Gitea or GitLab): push, attach, lint,
-  direct commit, merge request lifecycle including force-push updates and the
-  no-reopen rule.
+- **Unit**: rendering for `Env` and for each `argTemplate` shape, including passthrough; overrides merge; YAML 1.2 parsing (`on` stays a string); every validation rule, including leading dashes, case-insensitive env matching, reserved names and env collisions; tag ordering by `seq`; schema check outcomes, including missing and duplicate schemas.
+- **Kustomize**: generated Components build against fixtures for Deployment and Rollout, with and without existing `args`/`env`; the `test` operation fails when containers are reordered; symlinks, `..` and remote resources are refused.
+- **Controller** (envtest): conditions and reasons, Events, `suspend`, glob targets picking up new directories, guardrail violations.
+- **End to end** (kind + zot or Harbor + Gitea or GitLab): push, attach, lint, direct commit, merge request lifecycle including force-push updates and the no-reopen rule.
 
 ### Graduation Criteria
 
-- **v1alpha1**: the API in this document; GitLab merge requests; container
-  image, Helm chart and `install.yaml` published; used on at least one real
-  project.
-- **v1beta1**: cosign verification of configuration artifacts; GitHub pull
-  requests; write-back to Helm values files for charts deployed by Argo CD or
-  Flux; metrics and e2e tests in CI; API changes from v1alpha1 come with
-  conversion.
-- **v1**: no breaking API changes for two minor releases; operational
-  documentation for suspend, roll-forward and migration.
+- **v1alpha1**: the API in this document; GitLab merge requests; container image, Helm chart and `install.yaml` published; used on at least one real project.
+- **v1beta1**: cosign verification of configuration artifacts; GitHub pull requests; write-back to Helm values files for charts deployed by Argo CD or Flux; metrics and e2e tests in CI; API changes from v1alpha1 come with conversion.
+- **v1**: no breaking API changes for two minor releases; operational documentation for suspend, roll-forward and migration.
 
 ## Drawbacks
 
-- The controller generates Kustomize patches and has to resolve container
-  indices, which is more machinery than letting the application read a file.
+- The controller generates Kustomize patches and has to resolve container indices, which is more machinery than letting the application read a file.
 - Every flag change restarts pods.
 - Projects need CI changes: publish, attach a schema, lint.
-- Kustomize only in `v1alpha1`. Helm-based deployments have to wait for the
-  Helm values target in `v1beta1`.
+- Kustomize only in `v1alpha1`. Helm-based deployments have to wait for the Helm values target in `v1beta1`.
 
 ## Alternatives
 
-1. **Mount the configuration as an image volume** and let the application read
-   it. The controller becomes trivial (bump a reference), but it needs
-   Kubernetes 1.33+ with the `ImageVolume` feature gate, application changes,
-   and reviewers only see a digest change. Better suited to larger data files.
-2. **Have CI commit to the GitOps repository directly.** No controller, but
-   every application pipeline needs write access to the deployment repository,
-   and there is no single place to enforce policy or compatibility.
+1. **Mount the configuration as an image volume** and let the application read it. The controller becomes trivial (bump a reference), but it needs Kubernetes 1.33+ with the `ImageVolume` feature gate, application changes, and reviewers only see a digest change. Better suited to larger data files.
+2. **Have CI commit to the GitOps repository directly.** No controller, but every application pipeline needs write access to the deployment repository, and there is no single place to enforce policy or compatibility.
 3. **Existing tools.**
-   - *argocd-image-updater*: tracks images, not arbitrary artifacts; its
-     `newest-build` strategy relies on image metadata that ORAS artifacts lack.
-   - *Argo CD OCI sources*: can sync manifests from an artifact, but the
-     deployed version is no longer recorded in Git and there is no
-     compatibility check.
-   - *Flux OCIRepository*: close in spirit, but it means running a second
-     GitOps engine next to Argo CD.
-   - *Kargo*: full promotion pipelines; much heavier than this problem
-     needs, and warehouses do not subscribe to arbitrary OCI artifacts.
-   - *Score*: describes workloads and generates manifests; it does not watch
-     or version configuration.
+   - *argocd-image-updater*: tracks images, not arbitrary artifacts; its `newest-build` strategy relies on image metadata that ORAS artifacts lack.
+   - *Argo CD OCI sources*: can sync manifests from an artifact, but the deployed version is no longer recorded in Git and there is no compatibility check.
+   - *Flux OCIRepository*: close in spirit, but it means running a second GitOps engine next to Argo CD.
+   - *Kargo*: full promotion pipelines; much heavier than this problem needs, and warehouses do not subscribe to arbitrary OCI artifacts.
+   - *Score*: describes workloads and generates manifests; it does not watch or version configuration.
 
 ## Implementation History
 
