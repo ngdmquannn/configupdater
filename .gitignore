@@ -9,3 +9,12 @@ cover.out
 
 # OS files
 .DS_Store
+
+# Credentials and real cluster access never belong in this repository.
+kubeconfig
+*.kubeconfig
+.kube/
+.env
+.env.*
+*.pem
+*.key
