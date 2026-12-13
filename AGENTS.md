@@ -88,4 +88,4 @@ Edit the `.d2` source, then run `docs/diagrams/render.sh` and commit the source 
 
 1. Enable the hooks once per clone: `git config core.hooksPath .githooks`. They run `hack/verify.sh` and check the commit message.
 2. Review changed prose with the `writing-guidelines` skill.
-3. Make small commits, one logical change each, with a [Conventional Commits](https://www.conventionalcommits.org/) subject (`docs(faq): answer the Helm question`) and a sign-off (`git commit -s`).
+3. Make small commits, one logical change each and ideally under 300 changed lines so a reviewer can read it closely in one sitting (`hack/commit-size-recommend.sh` warns past that; `go.sum` and generated SVGs don't count), with a [Conventional Commits](https://www.conventionalcommits.org/) subject (`docs(faq): answer the Helm question`) and a sign-off (`git commit -s`).
