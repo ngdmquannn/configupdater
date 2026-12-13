@@ -340,7 +340,7 @@ metadata:
      flagschema.json:application/vnd.ngdmquannn.configupdater.flagschema.v1+json
    ```
    `flagschema.json` lists what the binary understands: `{"flags": ["checkout-v2", ...], "env": ["FEATURE_NEW_LOBBY", ...]}`. How it is produced is up to the project: parse the output of `-help` for Go programs, export a constant list from the code, and so on.
-4. **Lint before publishing the image**: `configupdater lint --schema flagschema.json app-config.yaml` fails when the configuration sets something the new binary does not declare. This catches the flag-removal case before the image updater can deploy it.
+4. **Lint before publishing the image**: `configupdater lint --schema flagschema.json --container api app-config.yaml` fails when the configuration sets something the new binary does not declare. A flag schema describes one image, so `--container` selects the matching key in `workloads`. This catches the flag-removal case before the image updater can deploy it.
 
 ### Reconciliation
 
