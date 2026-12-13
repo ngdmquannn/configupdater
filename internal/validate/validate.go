@@ -110,6 +110,9 @@ func Workload(name string, w appconfig.WorkloadConfig) []Violation {
 		if _, dup := passthrough[p]; dup {
 			out = append(out, Violation{Workload: name, Key: p, Rule: RuleName, Message: "passthrough lists this name twice"})
 		}
+		if _, flag := w.Flags[p]; flag {
+			out = append(out, Violation{Workload: name, Key: p, Rule: RuleName, Message: "set under both flags and passthrough; keep one of them"})
+		}
 		passthrough[p] = ""
 	}
 	check(passthrough, passthroughRules)
@@ -123,6 +126,18 @@ func Workload(name string, w appconfig.WorkloadConfig) []Violation {
 	if n := len(w.Flags) + len(w.Env) + len(w.Passthrough); n > appconfig.MaxEntries {
 		out = append(out, Violation{Workload: name, Rule: RuleLimit,
 			Message: fmt.Sprintf("workload has %d entries; the limit is %d", n, appconfig.MaxEntries)})
+	}
+	return out
+}
+
+// EnvEntry applies the env name and value rules to one entry. The renderer
+// uses it for flags rendered with render.as: Env.
+func EnvEntry(workload, name, value string) []Violation {
+	var out []Violation
+	for _, r := range envRules {
+		if f := r(name, value); f != nil {
+			out = append(out, Violation{Workload: workload, Key: name, Rule: f.rule, Message: f.message})
+		}
 	}
 	return out
 }

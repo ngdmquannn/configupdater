@@ -8,11 +8,11 @@ const (
 	Kind       = "AppConfig"
 )
 
-// Limits on one app-config.yaml. MaxSize and MaxEntries come from the
+// Limits on one app-config.yaml. maxSize and MaxEntries come from the
 // proposal; the workload and environment caps bound the cost of checking
 // every merged environment.
 const (
-	MaxSize         = 64 << 10 // bytes
+	maxSize         = 64 << 10 // bytes
 	MaxEntries      = 64       // flags, env and passthrough per workload
 	MaxWorkloads    = 64
 	MaxEnvironments = 64

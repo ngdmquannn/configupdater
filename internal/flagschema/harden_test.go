@@ -24,7 +24,7 @@ func TestParseIsStrict(t *testing.T) {
 }
 
 func TestParseRejectsOversize(t *testing.T) {
-	doc := `{"flags": ["a"]}` + strings.Repeat(" ", MaxSize)
+	doc := `{"flags": ["a"]}` + strings.Repeat(" ", maxSize)
 	if _, err := Parse([]byte(doc)); err == nil || !strings.Contains(err.Error(), "64 KiB") {
 		t.Fatalf("Parse = %v, want a size error", err)
 	}

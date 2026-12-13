@@ -68,3 +68,19 @@ func TestNameErrors(t *testing.T) {
 		t.Error("invalid names accepted")
 	}
 }
+
+func TestEnvEntry(t *testing.T) {
+	if vs := EnvEntry("api", "FEATURE_X", "on"); len(vs) != 0 {
+		t.Errorf("EnvEntry(FEATURE_X) = %v, want none", vs)
+	}
+	if vs := EnvEntry("api", "ld_preload", "/x.so"); len(vs) != 1 || vs[0].Rule != RuleReservedEnv {
+		t.Errorf("EnvEntry(ld_preload) = %v, want reserved-env", vs)
+	}
+}
+
+func TestFlagAndPassthroughWithTheSameName(t *testing.T) {
+	wantRule(t, appconfig.WorkloadConfig{
+		Flags:       map[string]string{"ARENA_KEY": "x"},
+		Passthrough: []string{"ARENA_KEY"},
+	}, RuleName)
+}

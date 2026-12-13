@@ -24,5 +24,6 @@ jobs:
           for c in $(git rev-list "$BASE..$HEAD"); do
             git log -1 --format=%B "$c" > "$RUNNER_TEMP/msg"
             .githooks/commit-msg "$RUNNER_TEMP/msg" || { echo "in commit $c"; status=1; }
+            hack/commit-size-recommend.sh "$c"
           done
           exit $status

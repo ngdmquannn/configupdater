@@ -1,7 +1,10 @@
 #!/bin/sh
 # Enable with: git config core.hooksPath .githooks
-# Runs hack/verify.sh and only prints its report when something fails.
-out=$("$(git rev-parse --show-toplevel)/hack/verify.sh" 2>&1) || {
+# Notes a large commit, then runs hack/verify.sh and only prints its report
+# when something fails.
+root=$(git rev-parse --show-toplevel)
+"$root/hack/commit-size-recommend.sh" --staged
+out=$("$root/hack/verify.sh" 2>&1) || {
   printf '%s\n' "$out" >&2
   exit 1
 }

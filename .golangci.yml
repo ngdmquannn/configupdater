@@ -13,6 +13,10 @@ linters:
     # Allows unchecked fmt.Fprint* and Close, the usual Go practice.
     presets:
       - std-error-handling
+    rules:
+      # Tests build their own paths in temporary directories and aren't shipped.
+      - path: _test\.go
+        linters: [gosec]
 
 formatters:
   enable:

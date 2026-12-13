@@ -15,8 +15,8 @@ import (
 	"github.com/ngdmquannn/configupdater/internal/validate"
 )
 
-// MaxSize is the largest flag schema accepted, in bytes.
-const MaxSize = 64 << 10
+// maxSize is the largest flag schema accepted, in bytes.
+const maxSize = 64 << 10
 
 // Schema lists the flag and env names one image accepts. Passthrough names
 // are rendered like flags, so they are checked against Flags.
@@ -36,8 +36,8 @@ type field struct {
 // and "env", each at most once, holding valid, distinct names. A schema that
 // lists no names at all is rejected.
 func Parse(data []byte) (*Schema, error) {
-	if len(data) > MaxSize {
-		return nil, fmt.Errorf("flag schema is larger than the %d KiB limit", MaxSize>>10)
+	if len(data) > maxSize {
+		return nil, fmt.Errorf("flag schema is larger than the %d KiB limit", maxSize>>10)
 	}
 	var s Schema
 	fields := map[string]field{

@@ -16,7 +16,7 @@ The source of truth for behavior is [docs/proposals/0001-configupdater.md](docs/
 - `docs/decisions/`: decision records for changes to the proposal
 - `docs/status.md`: current phase, next steps, open questions
 - `docs/diagrams/*.d2`: diagram sources; `docs/assets/*.svg` are generated from them
-- `cmd/configupdater/`: the CLI entry point and its subcommands; `internal/`: packages shared by the CLI and, later, the controller
+- `cmd/configupdater/`: the CLI entry point and its subcommands; `api/v1alpha1/`: the ConfigUpdater types; `internal/`: packages shared by the CLI and, later, the controller
 - `examples/`: complete AppConfig and ConfigUpdater files, CI jobs, and a GitOps fixture that must keep building
 - `hack/verify.sh`: every check the repository relies on (`hack/` is the Kubernetes convention for developer scripts)
 - `.githooks/`: pre-commit and commit-msg hooks; `.github/workflows/`: CI
@@ -86,6 +86,6 @@ Edit the `.d2` source, then run `docs/diagrams/render.sh` and commit the source 
 
 ## Before you commit
 
-1. Enable the hooks once per clone: `git config core.hooksPath .githooks`. They run `hack/verify.sh` and check the commit message.
+1. Enable the hooks once per clone: `git config core.hooksPath .githooks`. They run `hack/verify.sh`, check the commit message and note commits over 300 lines.
 2. Review changed prose with the `writing-guidelines` skill.
-3. Make small commits, one logical change each, with a [Conventional Commits](https://www.conventionalcommits.org/) subject (`docs(faq): answer the Helm question`) and a sign-off (`git commit -s`).
+3. Make small commits, one logical change each, with a [Conventional Commits](https://www.conventionalcommits.org/) subject (`docs(faq): answer the Helm question`) and a sign-off (`git commit -s`). Keep commits under about 300 changed lines so a reviewer can read each one in one sitting. `hack/commit-size-recommend.sh` prints a note past that but never blocks; `go.sum` and generated SVGs don't count.
