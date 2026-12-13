@@ -5,11 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/ngdmquannn/configupdater/internal/names"
 )
 
 // rawConfig mirrors the file layout. Values stay YAML nodes until they are
@@ -26,10 +27,6 @@ type rawWorkload struct {
 	Env         map[string]yaml.Node `yaml:"env"`
 	Passthrough []yaml.Node          `yaml:"passthrough"`
 }
-
-// labelRE is a DNS-1123 label, the format of Kubernetes container names.
-// Environment names use it too, since they end up in paths and logs.
-var labelRE = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
 // Parse reads one app-config.yaml document. It rejects files over MaxSize,
 // invalid UTF-8, anything other than one YAML mapping, anchors, aliases,
@@ -63,7 +60,7 @@ func Parse(data []byte) (*AppConfig, error) {
 		return nil, err
 	}
 	for _, env := range slices.Sorted(maps.Keys(raw.Overrides)) {
-		if err := checkLabel("environment", env); err != nil {
+		if err := names.Label("environment", env); err != nil {
 			return nil, err
 		}
 		if cfg.Overrides[env], err = convertWorkloads(raw.Overrides[env]); err != nil {
@@ -89,17 +86,10 @@ func (raw *rawConfig) checkHeader() error {
 	return nil
 }
 
-func checkLabel(what, name string) error {
-	if !labelRE.MatchString(name) {
-		return fmt.Errorf("%s name %q must be a DNS-1123 label: lowercase letters, digits and \"-\", at most 63 characters", what, name)
-	}
-	return nil
-}
-
 func convertWorkloads(raw map[string]rawWorkload) (map[string]WorkloadConfig, error) {
 	out := make(map[string]WorkloadConfig, len(raw))
 	for _, name := range slices.Sorted(maps.Keys(raw)) {
-		if err := checkLabel("workload", name); err != nil {
+		if err := names.Label("workload", name); err != nil {
 			return nil, err
 		}
 		w, err := raw[name].convert()
