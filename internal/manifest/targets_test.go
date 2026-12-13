@@ -53,3 +53,11 @@ func TestTargetsRefuseEscapes(t *testing.T) {
 		}
 	}
 }
+
+func TestTargetsSkipDotDirectories(t *testing.T) {
+	root := tree(t, ".git/", ".github/", "dev/")
+	got, err := Targets(root, "*")
+	if err != nil || !reflect.DeepEqual(got, []string{"dev"}) {
+		t.Fatalf("Targets = %v, %v; want [dev]", got, err)
+	}
+}

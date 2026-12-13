@@ -30,6 +30,9 @@ func Targets(root, pattern string) ([]string, error) {
 	}
 	var dirs []string
 	for _, m := range matches {
+		if strings.HasPrefix(filepath.Base(m), ".") {
+			continue // .git and other hidden directories are never targets
+		}
 		rel, err := filepath.Rel(realRoot, m)
 		if err != nil {
 			return nil, err
