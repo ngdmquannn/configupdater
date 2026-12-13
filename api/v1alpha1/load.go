@@ -24,6 +24,9 @@ func Load(data []byte) (*ConfigUpdater, error) {
 		return nil, fmt.Errorf("apiVersion and kind are %q %q, want %q %q", cu.APIVersion, cu.Kind, APIVersion, Kind)
 	}
 	cu.Default()
+	if err := cu.Validate(); err != nil {
+		return nil, err
+	}
 	return &cu, nil
 }
 
