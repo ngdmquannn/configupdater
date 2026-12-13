@@ -104,8 +104,12 @@ func (w Workload) problems(at string) []string {
 		add("render.as must be Args or Env")
 	}
 	joined := strings.Join(w.Render.ArgTemplate, "\x00")
-	if strings.Count(joined, "{name}") != 1 || strings.Count(joined, "{value}") != 1 {
+	switch {
+	case strings.Count(joined, "{name}") != 1 || strings.Count(joined, "{value}") != 1:
 		add("render.argTemplate must contain {name} and {value} exactly once each")
+	case strings.Index(joined, "{value}") < strings.Index(joined, "{name}"):
+		// Existing flags in the base are recognised by the text before {value}.
+		add("render.argTemplate must put {name} before {value}")
 	}
 	if !slices.Contains([]string{SchemaEnforce, SchemaWarn, SchemaOff}, w.SchemaCheck) {
 		add("schemaCheck must be Enforce, Warn or Off")

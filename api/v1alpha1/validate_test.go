@@ -30,6 +30,8 @@ func TestLoadRejectsInvalidSpec(t *testing.T) {
 		"environment upper":        {"environment: dev", "environment: Dev"},
 		"bad name":                 {"name: x,", "name: 'x/y',"},
 		"bad container":            {workload, "{kind: Deployment, name: api, container: a/b}"},
+		"value before name":        {workload, "{kind: Deployment, name: api, container: api, render: {argTemplate: ['{value}={name}']}}"},
+		"value token first":        {workload, "{kind: Deployment, name: api, container: api, render: {argTemplate: ['{value}', '--{name}']}}"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
