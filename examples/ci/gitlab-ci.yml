@@ -1,16 +1,32 @@
 # Jobs to add to an application's .gitlab-ci.yml.
 #
-# CONFIG_REPO        OCI repository for app-config artifacts
-# IMAGE              image repository built by the existing build job
-# ENV_PREFIX         publishing stream for config tags: dev, release, ...
-# CONFIGUPDATER_URL  release archive that contains the configupdater CLI
-# REGISTRY_*         push credentials; mark them protected so only protected
-#                    branches can publish
+# CONFIG_REPO               OCI repository for app-config artifacts; turn on tag
+#                           immutability for it in your registry
+# IMAGE                     image repository built by the existing build job
+# ENV_PREFIX                publishing stream for config tags: dev, release, ...
+# CONFIGUPDATER_URL         release archive that contains the configupdater CLI
+# CONFIGUPDATER_SHA256      SHA-256 of that archive, from the release's checksums
+# CONFIG_REGISTRY_USER/_PASSWORD  push access to CONFIG_REPO only
+# IMAGE_REGISTRY_USER/_PASSWORD   push access to IMAGE, to attach the flag schema
+#
+# Mark all credentials protected and masked, so only protected branches can
+# publish.
 
 variables:
-  ORAS_IMAGE: ghcr.io/oras-project/oras:v1.3.0
+  # Pin images by digest: these jobs see registry credentials.
+  ORAS_IMAGE: ghcr.io/oras-project/oras:v1.3.0@sha256:6ce045ce069a89934d6666b8b49f9c4c0145201bd6de6dbe2aee267814c55468
+  ALPINE_IMAGE: alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
   APPCONFIG_TYPE: application/vnd.ngdmquannn.configupdater.appconfig.v1+yaml
   FLAGSCHEMA_TYPE: application/vnd.ngdmquannn.configupdater.flagschema.v1+json
+
+# Download the CLI and check it before extracting anything.
+.configupdater-cli:
+  image: $ALPINE_IMAGE
+  before_script:
+    - apk add --no-cache curl jq
+    - curl -fsSL -o /tmp/configupdater.tar.gz "$CONFIGUPDATER_URL"
+    - echo "$CONFIGUPDATER_SHA256  /tmp/configupdater.tar.gz" | sha256sum -c -
+    - tar -xzf /tmp/configupdater.tar.gz -C /usr/local/bin configupdater
 
 # The existing build job runs only when code changes. GitLab rules have no
 # negation, so list the code paths instead of excluding app-config.yaml. It
@@ -21,18 +37,25 @@ build-image:
   rules:
     - changes: [cmd/**/*, internal/**/*, go.mod, go.sum, Dockerfile]
 
+# Every change to app-config.yaml gets the validation rules applied, even
+# when no image is built.
+lint-app-config:
+  extends: .configupdater-cli
+  stage: test
+  rules:
+    - changes: [app-config.yaml]
+  script:
+    - configupdater lint app-config.yaml
+
 # Build the flag schema from the new binary and check app-config.yaml against
 # it before the image is published. This catches a flag that was removed from
 # the code but is still set in app-config.yaml.
 flag-schema:
+  extends: .configupdater-cli
   stage: test
-  image: alpine:3.21
   needs: [build-image]
   rules:
     - changes: [cmd/**/*, internal/**/*, go.mod, go.sum, Dockerfile]
-  before_script:
-    - apk add --no-cache curl jq
-    - curl -fsSL "$CONFIGUPDATER_URL" | tar -xz -C /usr/local/bin configupdater
   script:
     # Flags come from the binary's -help output. Go has no registry of the
     # environment variables a program reads, so list those explicitly.
@@ -53,7 +76,7 @@ attach-flag-schema:
     - if: $CI_COMMIT_REF_PROTECTED == "true"
       changes: [cmd/**/*, internal/**/*, go.mod, go.sum, Dockerfile]
   script:
-    - oras login "$REGISTRY_HOST" -u "$REGISTRY_USER" -p "$REGISTRY_PASSWORD"
+    - printf '%s' "$IMAGE_REGISTRY_PASSWORD" | oras login "$REGISTRY_HOST" -u "$IMAGE_REGISTRY_USER" --password-stdin
     # Attach to the digest, not a tag: a tag can move, the digest can't.
     - oras attach "$IMAGE@$IMAGE_DIGEST"
         --artifact-type "$FLAGSCHEMA_TYPE"
@@ -62,11 +85,12 @@ attach-flag-schema:
 publish-app-config:
   stage: publish
   image: $ORAS_IMAGE
+  needs: [lint-app-config]
   rules:
     - if: $CI_COMMIT_REF_PROTECTED == "true"
       changes: [app-config.yaml]
   script:
-    - oras login "$REGISTRY_HOST" -u "$REGISTRY_USER" -p "$REGISTRY_PASSWORD"
+    - printf '%s' "$CONFIG_REGISTRY_PASSWORD" | oras login "$REGISTRY_HOST" -u "$CONFIG_REGISTRY_USER" --password-stdin
     # CI_PIPELINE_IID increases monotonically per project; configupdater picks
     # the highest value, so ordering never depends on client-side timestamps.
     - oras push "$CONFIG_REPO:${ENV_PREFIX}-${CI_PIPELINE_IID}-${CI_COMMIT_SHORT_SHA}"
