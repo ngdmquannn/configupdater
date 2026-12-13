@@ -2,5 +2,6 @@
 /dist/
 cover.out
 
-# Local notes; never committed.
+# Local notes and drafts; never committed.
 /.private/
+/drafts/
