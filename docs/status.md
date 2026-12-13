@@ -4,14 +4,14 @@ This page is the handoff point between work sessions. Update it in the same comm
 
 ## Current phase
 
-Design. The proposal, docs and examples are written; there's no code yet, and the repository hasn't been published.
+Building v0.1.0. The proposal, docs and examples are written, and `configupdater lint` is on the `feat/lint-cli` branch with tests, lint, gosec, govulncheck and gitleaks in CI.
 
 ## Next
 
-1. Publish the repository, turn on private vulnerability reporting and Discussions.
-2. Milestone 1: `configupdater lint`, which parses `app-config.yaml`, applies the validation rules and checks names against a flag schema.
+1. Review and merge `feat/lint-cli` into `develop`.
+2. Milestone 2: the renderer and `configupdater render`.
 
-Later milestones, in order: the renderer and `configupdater render`, the registry client, the controller with `Direct` write-back, GitLab merge requests, packaging (image, Helm chart, `install.yaml`), end-to-end tests.
+Later milestones, in order: the registry client, the controller with `Direct` write-back, GitLab merge requests, packaging (image, Helm chart, `install.yaml`), end-to-end tests.
 
 ## Open questions
 
