@@ -5,8 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"strings"
 
 	"github.com/ngdmquannn/configupdater/internal/appconfig"
 	"github.com/ngdmquannn/configupdater/internal/flagschema"
@@ -47,9 +45,7 @@ func lint(args []string, stdout, stderr io.Writer) int {
 	}
 	cfg, err := appconfig.Parse(data)
 	if err != nil {
-		for _, line := range strings.Split(err.Error(), "\n") {
-			fmt.Fprintf(stdout, "%s: %s\n", file, line)
-		}
+		printLines(stdout, file, err)
 		return exitViolations
 	}
 
@@ -81,9 +77,7 @@ func lint(args []string, stdout, stderr io.Writer) int {
 		validate.Sort(violations)
 	}
 
-	for _, v := range violations {
-		fmt.Fprintf(stdout, "%s: %s\n", file, v)
-	}
+	printViolations(stdout, file, violations)
 	if len(violations) > 0 {
 		return exitViolations
 	}
@@ -93,15 +87,4 @@ func lint(args []string, stdout, stderr io.Writer) int {
 func usageError(stderr io.Writer, format string, args ...any) int {
 	fmt.Fprintf(stderr, "configupdater lint: "+format+"\n", args...)
 	return exitUsage
-}
-
-// readLimited reads at most limit+1 bytes, so the parsers can report an
-// oversized file without reading all of it.
-func readLimited(path string, limit int64) ([]byte, error) {
-	f, err := os.Open(path) // #nosec G304 -- the path is the file the user asked to lint
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, limit+1))
 }
