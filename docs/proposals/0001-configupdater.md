@@ -349,6 +349,125 @@ The controller sets a single `Ready` condition, in the style of Flux:
 Every transition to a failing reason also emits an Event whose message names
 the workload and the offending key.
 
+### Controller guardrails
+
+A `ConfigUpdater` chooses which repository and branch the controller writes to
+with credentials it holds. Writing a CR is therefore a privileged action, and
+the controller enforces limits that no CR can override. They are set by
+whoever installs the controller, through flags or a ConfigMap in the controller
+namespace:
+
+| Setting | Effect |
+|---|---|
+| `allowedRegistries` | Hosts accepted in `source.repository`. |
+| `allowedGitHosts` | Hosts accepted in `writeBack.repository`. |
+| `protectedBranches` | Glob list. Matching branches are written only through pull requests. |
+| `watchNamespace` | Only CRs in this namespace are reconciled. Defaults to the controller namespace. |
+
+Git credential Secrets MUST be annotated with the repositories and branches
+they may be used for. A CR that references a Secret outside its scope is
+rejected with `GuardrailViolation`:
+
+```yaml
+metadata:
+  annotations:
+    configupdater.ngdmquannn.github.io/allowed-repositories: https://git.example.com/game/arena-gitops.git
+    configupdater.ngdmquannn.github.io/allowed-branches: "dev,staging,configupdater/*"
+```
+
+### CI contract
+
+1. **Publish the configuration** when `app-config.yaml` changes:
+   ```sh
+   oras push "$REPO:${ENV}-${CI_PIPELINE_IID}-${CI_COMMIT_SHORT_SHA}" \
+     --artifact-type application/vnd.ngdmquannn.configupdater.appconfig.v1+yaml \
+     app-config.yaml:application/vnd.ngdmquannn.configupdater.appconfig.v1+yaml
+   ```
+   The sequence number MUST increase monotonically per repository (a CI
+   pipeline counter works). Push credentials SHOULD only be available to jobs
+   on protected branches, and the registry SHOULD enforce tag immutability on
+   this repository.
+2. **Skip the image build** when nothing but `app-config.yaml` changed.
+3. **Attach a flag schema** to every image that is built:
+   ```sh
+   oras attach "$IMAGE@$DIGEST" \
+     --artifact-type application/vnd.ngdmquannn.configupdater.flagschema.v1+json \
+     flagschema.json:application/vnd.ngdmquannn.configupdater.flagschema.v1+json
+   ```
+   `flagschema.json` lists what the binary understands:
+   `{"flags": ["checkout-v2", ...], "env": ["FEATURE_NEW_LOBBY", ...]}`.
+   How it is produced is up to the project: parse the output of `-help` for Go
+   programs, export a constant list from the code, and so on.
+4. **Lint before publishing the image**:
+   `configupdater lint --schema flagschema.json app-config.yaml` fails when the
+   configuration sets something the new binary does not declare. This catches
+   the flag-removal case before the image updater can deploy it.
+
+### Reconciliation
+
+```
+cfg = the tag with the highest seq that matches source.tagPattern
+      resolve its digest, fetch it with a size limit, parse it as strict YAML 1.2
+merged = workloads, with overrides[spec.environment] merged on top
+
+for each directory matching targets[].path:
+    build the directory in-process with Kustomize (local files only)
+    for each selected workload and container:
+        desired = render(merged[container], workload.render)
+        validate desired against guardrails, validation rules and policy
+        image   = the container's image in the built output, resolved to a digest
+        schema  = the flag-schema referrers of image
+                  none: SchemaNotFound; more than one: SchemaAmbiguous
+        Enforce: every name in desired must be in schema, else SchemaMismatch
+        Warn:    a mismatch is only reported as an Event
+        Off:     no check
+
+if any check failed: write nothing for this ConfigUpdater
+else: render <dir>/app-config/ for every directory
+      if the tree changed: commit (Direct) or update the pull request
+```
+
+Failures are all-or-nothing per `ConfigUpdater`, so the target branch always
+reflects exactly one configuration digest. Because the schema check reads the
+image from the built output, a later image update re-triggers the check without
+any coordination with the image updater.
+
+### Rendering and write-back
+
+- The controller owns `<dir>/app-config/` and nothing else. The directory is a
+  Kustomize `Component`: a `kustomization.yaml` plus one JSON 6902 patch per
+  workload. The platform team enables it once per overlay with
+  `components: [app-config]`.
+- Each patch starts with a `test` operation that pins the container name at
+  the resolved index, followed by `add` operations that append to `args` or
+  `env` (creating the list first when the base has none). If someone reorders
+  containers, the build fails loudly instead of patching the wrong container.
+  Strategic merge is not used because it cannot merge `env` by name on custom
+  resources such as `Rollout`.
+- The tree is rendered from scratch on every reconcile. If the output is
+  byte-identical, nothing is committed.
+- The controller MUST refuse to write through symlinks, MUST refuse target
+  paths that are absolute or contain `..`, and MUST build with remote
+  resources disabled.
+- Commits are authored by a dedicated identity (for example
+  `configupdater[bot]`) and titled `config(<name>): <tag>`.
+
+### Pull request mode
+
+- There is at most one open merge request per `ConfigUpdater`, from the fixed
+  branch `configupdater/<metadata.name>`. Newer configurations force-push that
+  branch.
+- With GitLab, the merge request is created and updated through
+  [push options](https://docs.gitlab.com/ee/user/project/push_options.html),
+  so the bot needs only a Developer token with `write_repository`, not `api`.
+- Title and description are built from controller-generated text only:
+  digests, the source commit SHA, the per-workload diff, the schema check
+  result. Developer-controlled text such as commit messages is never included,
+  which rules out quick-action injection.
+- A merge request closed without merging is not reopened for the same digest.
+- The `configupdater/*` branches SHOULD be protected so that only the bot can
+  push to them.
+
 ## Drawbacks
 
 - The controller generates Kustomize patches and has to resolve container
