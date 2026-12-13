@@ -12,4 +12,4 @@ components:
 # Written by the image updater, not by configupdater.
 images:
   - name: registry.example.com/game/arena-server
-    newTag: dev-1042-a1b2c3d4
+    newTag: dev-a1b2c3d4
