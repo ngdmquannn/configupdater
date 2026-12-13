@@ -1,6 +1,6 @@
 # Concepts
 
-ConfigUpdater combines two inputs into one output. The application team writes an AppConfig with its values, and the platform team writes a `ConfigUpdater` resource that says where those values may go and what they may contain. The controller checks the result against a flag schema that CI attached to the running image, then writes it to the GitOps repository as a Kustomize Component. The diagram shows where each piece lives:
+This page defines the files and resources ConfigUpdater works with. The application team writes an AppConfig with its values, and the platform team writes a `ConfigUpdater` resource that says where those values may go and what they may contain. CI attaches a flag schema to each image. The controller checks the values against the schema of the image the GitOps repository deploys, then writes them to that repository as a Kustomize Component. The diagram shows where each piece lives:
 
 ```mermaid
 flowchart LR
@@ -60,7 +60,7 @@ overrides:
 
 In this example, `checkout-v2` is `"false"` in every environment except `prod`, where the override sets it to `"true"`.
 
-The file isn't a Kubernetes resource, and nothing applies it to a cluster. Whenever it changes, CI pushes it to a registry as an Open Container Initiative (OCI) artifact tagged `<env>-<seq>-<sha>`, for example `dev-1043-e5f6a7b8`. The controller always takes the tag with the highest sequence number.
+The file isn't a Kubernetes resource, and nothing applies it to a cluster. Whenever it changes, CI pushes it to a registry as an Open Container Initiative (OCI) artifact tagged `<env>-<seq>-<sha>`, for example `dev-1043-e5f6a7b8`. The prefix names a publishing stream that you choose in CI, such as `dev` or `release`. It doesn't have to equal `spec.environment`: a `ConfigUpdater` with `environment: prod` can read `release-*` tags. `seq` is a number that CI increases on every push, and it decides the order: the controller always takes the matching tag with the highest `seq`.
 
 The controller passes values through as written. It parses the file as YAML 1.2, so `on` stays the string `on`; if your application only treats `"on"` as enabled, write `"on"`, not `true`.
 
@@ -71,6 +71,7 @@ An AppConfig uses these fields:
 | `flags` | Values appended to the container arguments, or rendered as env entries, depending on the workload's `render` settings. |
 | `env` | Extra environment variables. Add-only: an existing variable can't be overridden. |
 | `passthrough` | Names of values already present in the pod, usually from a secret. Rendered as `NAME=$(NAME)` so the kubelet fills them in. |
+| `workloads` | Defaults for every environment, keyed by container name. |
 | `overrides` | Per-environment values merged on top of the defaults. |
 
 ## The ConfigUpdater resource
@@ -80,7 +81,7 @@ A `ConfigUpdater` is a custom resource (CR) that the platform team owns, stored 
 - which artifact tags to consider, and how to order them
 - which environment block of the AppConfig to use
 - which directories and workloads receive the configuration
-- how flags are rendered for each workload, through `render.as` (`Args` or `Env`) and `argTemplate` (`--{name}={value}` by default, or `-{name}={value}`, `["--var", "{name}={value}"]` and so on)
+- how flags are rendered for each workload, through `render.as` (`Args` or `Env`) and `argTemplate` (`["--{name}={value}"]` by default, or `["-{name}={value}"]`, `["--var", "{name}={value}"]` and so on)
 - which names developers are allowed to set (`allowFlags`, `allowEnv`, `allowPassthrough`), all deny-by-default
 - whether changes are committed directly or proposed as merge requests
 - how strictly the flag schema is enforced (`schemaCheck: Enforce`, `Warn` or `Off`, per workload)
@@ -95,7 +96,7 @@ The flag schema is a JSON document that CI attaches to each image as an OCI refe
 
 Each project decides how to produce the list. For a Go service, CI can parse the output of `-help`.
 
-Before writing anything, the controller checks the configuration against the schema of the currently deployed image, which it resolves from the built manifests. If the configuration needs a newer image, the controller reports `Ready=False, reason=SchemaMismatch` and waits until that image is rolled out. The image updater doesn't need to coordinate with ConfigUpdater: the next reconcile sees the new image, and the check passes.
+Before writing anything, the controller checks the configuration against the schema of the image the GitOps repository deploys, which it reads from the built manifests. The controller has no access to application namespaces, so it never asks the cluster what's running. If the configuration needs a newer image, the controller reports `Ready=False, reason=SchemaMismatch` and waits until that image is rolled out. The image updater doesn't need to coordinate with ConfigUpdater: the next reconcile sees the new image, and the check passes.
 
 A configuration reaches the cluster through one of these paths:
 
