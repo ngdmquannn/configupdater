@@ -46,17 +46,45 @@ func TestBuildWithoutComponentDirectory(t *testing.T) {
 }
 
 func TestBuildRejectsRemote(t *testing.T) {
-	for _, ref := range []string{
-		"https://example.com/deploy.yaml",
-		"github.com/example/repo//deploy?ref=v1",
-		"git@github.com:example/repo.git",
+	for name, kustomization := range map[string]string{
+		"https resource":     "resources: [https://example.com/deploy.yaml]",
+		"github shorthand":   "resources: [github.com/example/repo//deploy?ref=v1]",
+		"uppercase host":     "resources: [GITHUB.COM/example/repo]",
+		"scp style":          "resources: ['deploy@git.example.com:org/repo.git//base']",
+		"git prefix":         "resources: ['git::git@git.example.com:org/repo']",
+		"version query":      "resources: [git.example.com/org/repo?version=v1]",
+		"patch path":         "patches: [{path: 'https://169.254.169.254/latest'}]",
+		"json6902 path":      "patchesJson6902: [{path: 'https://example.com/p.yaml', target: {kind: Deployment, name: x}}]",
+		"generator file":     "configMapGenerator: [{name: c, files: ['k=https://example.com/f']}]",
+		"generator env":      "secretGenerator: [{name: s, envs: ['https://example.com/env']}]",
+		"openapi":            "openapi: {path: 'https://example.com/schema.json'}",
+		"replacement path":   "replacements: [{path: 'https://example.com/r.yaml'}]",
+		"crds":               "crds: ['https://example.com/crd.yaml']",
+		"helm chart":         "helmCharts: [{name: x, repo: 'https://charts.example.com'}]",
+		"missing local file": "resources: [nothing-here.yaml]",
 	} {
-		root := t.TempDir()
-		write(t, root, map[string]string{"dev/kustomization.yaml": "resources:\n  - " + ref + "\n"})
-		_, err := Build(root, "dev")
-		if err == nil || !strings.Contains(err.Error(), "remote") {
-			t.Errorf("Build with %s = %v, want a remote resource error", ref, err)
-		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			write(t, root, map[string]string{"dev/kustomization.yaml": kustomization + "\n"})
+			_, err := Build(root, "dev")
+			if err == nil || !strings.Contains(err.Error(), "dev/kustomization.yaml") {
+				t.Fatalf("Build = %v, want an error naming the kustomization", err)
+			}
+		})
+	}
+}
+
+func TestBuildOnlyChecksReachableKustomizations(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"base/kustomization.yaml":  "resources: [cm.yaml]\n",
+		"base/cm.yaml":             "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: x}\n",
+		"dev/kustomization.yaml":   "resources: [../base]\nconfigMapGenerator: [{name: g, files: [key=data.txt], literals: [a=b]}]\n",
+		"dev/data.txt":             "x",
+		"other/kustomization.yaml": "resources: [https://example.com/x.yaml]\n",
+	})
+	if _, err := Build(root, "dev"); err != nil {
+		t.Fatalf("Build: %v", err)
 	}
 }
 
