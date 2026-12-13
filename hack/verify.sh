@@ -3,7 +3,7 @@
 # them (the pre-commit hook does this). Pass names to run a subset:
 #
 #   hack/verify.sh               # everything
-#   hack/verify.sh prose agents  # what the Docs workflow runs
+#   hack/verify.sh prose agents  # part of what the CI workflow runs
 #
 # Checks: go, lint, secrets, yaml, fixture, diagrams, prose, agents, private-terms.
 #
