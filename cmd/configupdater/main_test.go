@@ -15,12 +15,15 @@ func runCmd(t *testing.T, args ...string) (code int, stdout, stderr string) {
 }
 
 func TestRunNoArgsPrintsUsage(t *testing.T) {
-	code, _, stderr := runCmd(t)
+	code, stdout, stderr := runCmd(t)
 	if code != 2 {
 		t.Errorf("exit code = %d, want 2", code)
 	}
 	if !strings.Contains(stderr, "usage: configupdater <command>") {
 		t.Errorf("stderr = %q, want usage line", stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want usage on stderr only", stdout)
 	}
 }
 
