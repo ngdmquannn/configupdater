@@ -2,7 +2,7 @@ name: verify
 
 on:
   push:
-    branches: [main]
+    branches: [develop, main, release]
   pull_request:
 
 permissions:

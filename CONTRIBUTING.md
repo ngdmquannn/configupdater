@@ -6,9 +6,11 @@ The project is in the design phase, so the most useful thing you can do now is r
 
 For anything larger than a typo, open an issue before you send a pull request. Then follow these rules:
 
+- Open the pull request against `develop`, not `main`. `main` only changes through pull requests from `develop`.
 - Keep each pull request to one change.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit subjects, for example `docs(proposal): clarify passthrough`.
 - Sign off your commits (`git commit -s`) to certify the [Developer Certificate of Origin](https://developercertificate.org/).
+- Run `git config core.hooksPath .githooks` once after cloning. The hooks run `hack/verify.sh` and check your commit messages, the same checks CI runs.
 
 ## License for contributions
 
