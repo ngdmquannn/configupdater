@@ -200,3 +200,17 @@ func TestViolationString(t *testing.T) {
 func TestDuplicatePassthrough(t *testing.T) {
 	wantRule(t, appconfig.WorkloadConfig{Passthrough: []string{"DB_PASSWORD", "DB_PASSWORD"}}, "name")
 }
+
+func TestAppConfigSelectedEnvironments(t *testing.T) {
+	cfg := parse(t, `
+workloads:
+  api: {flags: {a: "1"}}
+overrides:
+  prod: {api: {env: {PATH: /bin}}}
+  staging: {api: {env: {HOME: /root}}}
+`)
+	vs := AppConfig(cfg, "prod")
+	if len(vs) != 1 || vs[0].Environment != "prod" {
+		t.Fatalf("violations = %v, want only the prod one", vs)
+	}
+}

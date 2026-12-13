@@ -31,29 +31,47 @@ func (v Violation) String() string {
 	return fmt.Sprintf("%s/%s/%s: %s", env, v.Workload, v.Key, v.Message)
 }
 
-// AppConfig checks the defaults and every environment's merged result,
-// sorted by environment, workload and key. A problem that comes from the
-// defaults is reported once, for the defaults.
-func AppConfig(c *appconfig.AppConfig) []Violation {
-	var out []Violation
-	seen := map[Violation]bool{}
-	for _, env := range append([]string{""}, c.Environments()...) {
-		merged := c.Merge(env)
+// AppConfig checks the defaults and the given environments (all of them when
+// none are given). See EachEnvironment for how results are reported.
+func AppConfig(c *appconfig.AppConfig, envs ...string) []Violation {
+	return EachEnvironment(c, envs, func(env string, merged map[string]appconfig.WorkloadConfig) []Violation {
+		var out []Violation
 		for _, name := range slices.Sorted(maps.Keys(merged)) {
-			for _, v := range Workload(name, merged[name]) {
-				if seen[v] {
-					continue
-				}
-				seen[v] = true
-				v.Environment = env
-				out = append(out, v)
-			}
+			out = append(out, Workload(name, merged[name])...)
 		}
 		for _, name := range slices.Sorted(maps.Keys(c.Overrides[env])) {
 			if _, ok := c.Workloads[name]; !ok {
-				out = append(out, Violation{Environment: env, Workload: name, Rule: RuleUnknownWorkload,
+				out = append(out, Violation{Workload: name, Rule: RuleUnknownWorkload,
 					Message: "override for a container that is not in workloads"})
 			}
+		}
+		return out
+	})
+}
+
+// CheckFunc checks the merged configuration of one environment ("" for the
+// defaults). It leaves Violation.Environment empty.
+type CheckFunc func(env string, merged map[string]appconfig.WorkloadConfig) []Violation
+
+// EachEnvironment runs check on the defaults and on each of envs (every
+// environment with overrides when envs is empty). It sets each violation's
+// Environment, drops repeats of a problem already reported for the
+// defaults, and returns the result sorted.
+func EachEnvironment(c *appconfig.AppConfig, envs []string, check CheckFunc) []Violation {
+	if len(envs) == 0 {
+		envs = c.Environments()
+	}
+	var out []Violation
+	inDefaults := map[Violation]bool{}
+	for _, env := range append([]string{""}, envs...) {
+		for _, v := range check(env, c.Merge(env)) {
+			if env == "" {
+				inDefaults[v] = true
+			} else if inDefaults[v] {
+				continue
+			}
+			v.Environment = env
+			out = append(out, v)
 		}
 	}
 	Sort(out)

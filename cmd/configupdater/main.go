@@ -20,7 +20,9 @@ const (
 type command func(args []string, stdout, stderr io.Writer) int
 
 // commands maps a subcommand name to its implementation.
-var commands = map[string]command{}
+var commands = map[string]command{
+	"lint": lint,
+}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
