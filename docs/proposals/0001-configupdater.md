@@ -392,8 +392,9 @@ These always apply and cannot be relaxed by `policy`:
 - Names: flags and passthrough MUST match `^[A-Za-z0-9][A-Za-z0-9._-]*$`; env names MUST match `^[A-Za-z_][A-Za-z0-9_]*$`. A leading dash is rejected rather than stripped, so the same name is used for policy checks, duplicate detection and rendering.
 - Values: at most 256 bytes; no control characters, no bidirectional formatting characters, no `$(`.
 - Limits: at most 64 entries per workload, 8 KiB of rendered patch per workload, 64 KiB per artifact. YAML anchors and aliases are rejected.
-- Duplicates: a flag already present in the base arguments (parsed according to `argTemplate`) or an env name already present in the base container is rejected. The controller only adds.
+- Duplicates: a flag already present in the base arguments (parsed according to `argTemplate`) or an env name already present in the base container is rejected. The controller only adds. When the template's name token starts with `-` or `--`, every spelling counts as present (`-name`, `--name`, `-name=value`, `--name=value`, `-name value`), because Go's `flag` package accepts all of them and keeps the last value.
 - Env collisions: an env name MUST NOT equal any passthrough name or any `$(NAME)` referenced anywhere in the container.
+- Passthrough: names are checked against `allowPassthrough` only; `allowFlags` and `denyFlags` don't apply to them. Passthrough is rejected for workloads with `render.as: Env`, where `NAME=$(NAME)` would reference itself; project the secret with `envFrom` instead.
 - Reserved env names are always rejected, including `LD_*`, `DYLD_*`, `*_PROXY`, `SSL_CERT_*`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, `NODE_OPTIONS`, `GODEBUG`, `PATH` and `HOME`.
 - Values that look like credentials (common token prefixes, private key headers) are rejected. This is a safety net; the primary control is a secret scanner in CI.
 
