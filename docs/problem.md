@@ -1,10 +1,10 @@
 # The problem
 
-Most services have a few values that belong to the application rather than the infrastructure it runs on: a feature toggle for a new checkout flow, a debug mode that must stay off in production, a timeout someone tuned during a load test. The developers who wrote the code know what these values do, but in a typical GitOps setup they're the people least able to change them. This page covers where these values end up today, what goes wrong, and what a fix has to provide.
+Most services have a few values that the application team owns: a feature toggle for a new checkout flow, a debug mode that must stay off in production, a timeout someone tuned during a load test. In a typical GitOps setup, the developers who know what these values do can't change them without a ticket to the platform team or a new image build. These setups lead to configuration that gets ahead of the code, secret references written by hand, and copies that drift between environments.
 
 ## Where application values end up
 
-Application-owned values end up in one of two places, and each has its own cost.
+Application-owned values usually live in the platform team's deployment repository or in the image.
 
 ### In the platform team's deployment repository
 
@@ -34,7 +34,7 @@ sequenceDiagram
     Dev->>Ops: ticket: "same for prod"
 ```
 
-The platform engineer who approves it doesn't know what `checkout-v2` does, so the review checks the YAML and nothing else. Both teams pay for the queue, and neither gets a meaningful review out of it.
+The platform engineer who approves it doesn't know what `checkout-v2` does, so the review checks the YAML and nothing else. The developer waits hours or days for a one-line change, and the platform engineer spends review time on a value they can't judge.
 
 ### Baked into the image
 
@@ -42,7 +42,7 @@ The other common answer is a config file copied into the image at build time. No
 
 ## What goes wrong
 
-Three problems follow from these setups.
+These setups cause three problems.
 
 ### The configuration gets ahead of the code
 
