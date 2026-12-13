@@ -15,18 +15,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
+          # Code from the pull request runs right after checkout; don't leave
+          # the token in .git/config for it.
+          persist-credentials: false
 
       - name: Install tools
         env:
           D2_VERSION: v0.11.0
+          D2_SHA256: ea30b3d25ff70632f54f57d53970c8e782d50ae5448f3328897feea1fc280460
         run: |
-          pip install pyyaml
-          curl -fsSL "https://github.com/terrastruct/d2/releases/download/${D2_VERSION}/d2-${D2_VERSION}-linux-amd64.tar.gz" \
-            | tar -xz -C "$RUNNER_TEMP"
+          sudo apt-get update -q
+          sudo apt-get install -y -q python3-yaml
+          archive="$RUNNER_TEMP/d2.tar.gz"
+          curl -fsSL -o "$archive" \
+            "https://github.com/terrastruct/d2/releases/download/${D2_VERSION}/d2-${D2_VERSION}-linux-amd64.tar.gz"
+          echo "${D2_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/d2-${D2_VERSION}/bin" >> "$GITHUB_PATH"
 
       - name: Run hack/verify.sh
