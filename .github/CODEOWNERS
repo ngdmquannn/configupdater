@@ -1,0 +1,4 @@
+# Changes to automation and checks need the maintainer's review.
+/.github/   @ngdmquannn
+/.githooks/ @ngdmquannn
+/hack/      @ngdmquannn
