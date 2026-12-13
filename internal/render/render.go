@@ -59,7 +59,12 @@ func Workload(r v1alpha1.Render, workload string, w appconfig.WorkloadConfig) (O
 			entries = append(entries, entry{name, "$(" + name + ")"})
 		}
 		slices.SortFunc(entries, func(a, b entry) int { return cmp.Compare(a.name, b.name) })
+		ownToken := valueStartsToken(r.ArgTemplate)
 		for _, e := range entries {
+			if ownToken && strings.HasPrefix(e.value, "-") {
+				vs = append(vs, violation(workload, e.name, validate.RuleValue,
+					"value starts with \"-\" and would be read as a separate flag with this argTemplate"))
+			}
 			out.Args = append(out.Args, expand(r.ArgTemplate, e)...)
 		}
 	}
@@ -69,6 +74,17 @@ func Workload(r v1alpha1.Render, workload string, w appconfig.WorkloadConfig) (O
 	}
 	validate.Sort(vs)
 	return out, vs
+}
+
+// valueStartsToken reports whether a template token starts with {value}, so
+// a value starting with "-" would reach the program as its own flag.
+func valueStartsToken(tmpl []string) bool {
+	for _, tok := range tmpl {
+		if strings.HasPrefix(tok, "{value}") {
+			return true
+		}
+	}
+	return false
 }
 
 // expand fills {name} and {value} into every template token.

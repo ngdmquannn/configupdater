@@ -90,3 +90,14 @@ func ruleOf(vs []validate.Violation) []string {
 	}
 	return out
 }
+
+func TestValueCannotBecomeAFlag(t *testing.T) {
+	w := appconfig.WorkloadConfig{Flags: map[string]string{"verbose": "--admin-api=true"}}
+	_, vs := Workload(args("--{name}", "{value}"), "api", w)
+	if got := ruleOf(vs); !reflect.DeepEqual(got, []string{validate.RuleValue}) {
+		t.Fatalf("rules = %v, want value", got)
+	}
+	if _, vs := Workload(args("--{name}={value}"), "api", w); len(vs) != 0 {
+		t.Fatalf("a dash inside --name=value is harmless, got %v", vs)
+	}
+}
