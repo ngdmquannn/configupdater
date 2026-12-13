@@ -8,10 +8,16 @@ Building v0.1.0. `configupdater lint` and `configupdater render` are on `develop
 
 ## Next
 
-1. Milestone 3, the end-to-end demo: the registry client, the controller with `Direct` write-back, and a script that runs it on kind with a local registry, Gitea and Argo CD.
-2. Merge `develop` into `main` through a pull request once the demo works.
+1. Close issue #9, the gaps a first real adopter hit: Jobs and CronJobs, `configKey`, configuration no target selects, and flag value checks.
+2. Milestone 3, the end-to-end demo: the registry client, the controller with `Direct` write-back, and a script that runs it on kind with a local registry, Gitea and Argo CD.
+3. Merge `develop` into `main` through a pull request once the demo works.
 
-Later milestones, in order: GitLab merge requests, packaging (image, Helm chart, `install.yaml`), end-to-end tests.
+Later milestones, in order, each with its docs:
+
+- packaging (image, Helm chart, `install.yaml`) and v0.1.0, with an install guide covering guardrails, credentials and RBAC
+- GitLab merge requests, with integration guides for Argo CD, Flux, GitLab CI and GitHub Actions
+- a public `configupdater-examples` repository with an application and a GitOps repository wired together
+- end-to-end tests
 
 ## Open questions
 
