@@ -44,7 +44,7 @@ check_lint() {
 check_secrets() {
   echo "Secrets"
   if ! command -v gitleaks >/dev/null; then warn "gitleaks not installed"; return; fi
-  # Staged changes only; the Secrets workflow scans the full history.
+  # Staged changes only; the Security workflow scans the full history.
   if gitleaks git --pre-commit --staged --redact --no-banner --log-level warn .; then
     pass "no secrets in staged changes"
   else bad "gitleaks found a secret in staged changes"; fi
