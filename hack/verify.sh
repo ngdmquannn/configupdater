@@ -55,10 +55,11 @@ check_yaml() {
   if ! python3 -I -c 'import yaml' 2>/dev/null; then warn "PyYAML not installed"; return; fi
   # git ls-files -z keeps file names with spaces intact.
   if python3 -I - <<'EOF'
-import subprocess, yaml
+import os, subprocess, yaml
 out = subprocess.run(["git", "ls-files", "-z", "*.yaml", "*.yml"], capture_output=True, check=True).stdout
+# A tracked file deleted in the working tree has nothing left to parse.
 for f in out.decode().split("\0"):
-    if f:
+    if f and os.path.exists(f):
         list(yaml.safe_load_all(open(f)))
 EOF
   then pass "all YAML files parse"; else bad "YAML parse error"; fi
