@@ -26,7 +26,7 @@ Not one they couldn't read before. The controller rejects any value containing `
 
 ## Can a developer change infrastructure settings?
 
-A developer can set only names that match the `ConfigUpdater` allow lists, and can't override arguments or variables already in the base manifest. The controller always rejects names that change how a runtime loads code or reaches the network, such as `LD_PRELOAD`, `JAVA_TOOL_OPTIONS` or `HTTPS_PROXY`.
+A developer can set only names that match the `ConfigUpdater` allow lists, and can't override arguments or variables already in the base manifest. The controller always rejects environment variable names that change how a runtime loads code or reaches the network, such as `LD_PRELOAD`, `JAVA_TOOL_OPTIONS` or `HTTPS_PROXY`.
 
 The merge request is a review aid, not a security boundary: a developer can still change a flag's default in code and ship it as an image update.
 

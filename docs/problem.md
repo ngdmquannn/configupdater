@@ -1,6 +1,6 @@
 # The problem
 
-Most services have a few values that the application team owns: a feature toggle for a new checkout flow, a debug mode that must stay off in production, a timeout someone tuned during a load test. In a typical GitOps setup, the developers who know what these values do can't change them without a ticket to the platform team or a new image build. These setups lead to configuration that gets ahead of the code, secret references written by hand, and copies that drift between environments.
+Most services have a few values that the application team owns: a feature toggle for a new checkout flow, a debug mode that must stay off in production, a timeout someone tuned during a load test. In a typical GitOps setup, the developers who know what these values do can't change them without a ticket to the platform team or a new image build. This setup leads to configuration that gets ahead of the code, secret references written by hand, and copies that drift between environments.
 
 ## Where application values end up
 
