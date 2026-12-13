@@ -4,13 +4,12 @@ This page is the handoff point between work sessions. Update it in the same comm
 
 ## Current phase
 
-Building v0.1.0. The proposal, docs and examples are written, `configupdater lint` is written, and `configupdater render` renders the Component offline on `feat/renderer`. CI runs tests, golangci-lint, gosec, govulncheck and gitleaks.
+Building v0.1.0. `configupdater lint` and `configupdater render` are on `develop`: render writes the app-config Component offline, so the flow works on a laptop. CI runs tests, golangci-lint, gosec, govulncheck and gitleaks, and a release workflow (goreleaser, SHA-256 checksums, cosign signatures) is ready for the first `vX.Y.Z` tag on `release`.
 
 ## Next
 
-1. Review and merge `feat/lint-cli` into `develop`. It adds a release workflow (goreleaser, SHA-256 checksums, cosign signatures) that runs on a `vX.Y.Z` tag on the `release` branch; no tag has been pushed.
-2. Review and merge `feat/renderer`, which builds on `feat/lint-cli`.
-3. Milestone 3, the end-to-end demo: the registry client, the controller with `Direct` write-back, and a script that runs it on kind with a local registry, Gitea and Argo CD.
+1. Milestone 3, the end-to-end demo: the registry client, the controller with `Direct` write-back, and a script that runs it on kind with a local registry, Gitea and Argo CD.
+2. Merge `develop` into `main` through a pull request once the demo works.
 
 Later milestones, in order: GitLab merge requests, packaging (image, Helm chart, `install.yaml`), end-to-end tests.
 
