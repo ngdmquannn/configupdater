@@ -11,6 +11,9 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 fail=0
+# Temporary files, removed on exit even after Ctrl-C.
+tmp=""; terms=""
+trap 'rm -rf "$tmp"; rm -f "$terms"' EXIT INT TERM
 pass() { printf '  ok    %s\n' "$1"; }
 warn() { printf '  skip  %s\n' "$1"; }
 bad()  { printf '  FAIL  %s\n' "$1"; fail=1; }
