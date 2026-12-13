@@ -26,6 +26,9 @@ func TestLoadRejectsInvalidSpec(t *testing.T) {
 		"no seq group":             {"(?P<seq>[0-9]+)", "([0-9]+)"},
 		"bad interval":             {"environment: dev", "environment: dev\n  interval: soon"},
 		"bad policy glob":          {"environment: dev", "environment: dev\n  policy: {allowFlags: ['[']}"},
+		"environment newline":      {"environment: dev", "environment: \"dev\\npatches: []\""},
+		"environment upper":        {"environment: dev", "environment: Dev"},
+		"bad name":                 {"name: x,", "name: 'x/y',"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

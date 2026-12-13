@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"strings"
 
 	"sigs.k8s.io/yaml"
 
@@ -59,6 +58,9 @@ type target struct {
 
 // files renders the Component as file name to content.
 func files(h Header, patches []Patch) (map[string][]byte, error) {
+	if err := h.check(); err != nil {
+		return nil, err
+	}
 	patches = slices.Clone(patches)
 	slices.SortFunc(patches, func(a, b Patch) int {
 		return cmp.Or(cmp.Compare(a.Workload.Name, b.Workload.Name), cmp.Compare(a.Workload.Kind, b.Workload.Kind))
@@ -106,10 +108,23 @@ func operations(p Patch) []op {
 	return ops
 }
 
+// check keeps every header field on one comment line: YAML also breaks
+// lines at NEL, U+2028 and U+2029, so anything outside printable ASCII is
+// rejected rather than escaped.
+func (h Header) check() error {
+	for field, v := range map[string]string{"source": h.Source, "digest": h.Digest, "configupdater": h.ConfigUpdater, "environment": h.Environment} {
+		for _, r := range v {
+			if r < 0x20 || r > 0x7e {
+				return fmt.Errorf("header %s contains %U; only printable ASCII is allowed", field, r)
+			}
+		}
+	}
+	return nil
+}
+
 func (h Header) comment() string {
-	oneLine := strings.NewReplacer("\n", " ", "\r", " ").Replace
 	return generated +
-		"# source: " + oneLine(h.Source) + "\n" +
-		"# digest: " + oneLine(h.Digest) + "\n" +
-		"# configupdater: " + oneLine(h.ConfigUpdater) + " (environment: " + oneLine(h.Environment) + ")\n"
+		"# source: " + h.Source + "\n" +
+		"# digest: " + h.Digest + "\n" +
+		"# configupdater: " + h.ConfigUpdater + " (environment: " + h.Environment + ")\n"
 }

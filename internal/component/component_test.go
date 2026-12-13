@@ -88,3 +88,13 @@ func TestPatchFilePerWorkload(t *testing.T) {
 		}
 	}
 }
+
+func TestHeaderRejectsLineBreaks(t *testing.T) {
+	for _, sep := range []rune{'\n', '\r', 0x85, 0x2028, 0x2029} {
+		h := header
+		h.Source = "x" + string(sep) + "resources: [evil.yaml]"
+		if _, err := Write(t.TempDir(), h, []Patch{shard("shard-1", "-a=1")}); err == nil {
+			t.Errorf("Write accepted a header with %U", sep)
+		}
+	}
+}

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/ngdmquannn/configupdater/internal/names"
 )
 
 var workloadKinds = []string{"Deployment", "StatefulSet", "DaemonSet", "Rollout"}
@@ -19,8 +21,13 @@ func (cu *ConfigUpdater) Validate() error {
 	add := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 	s := &cu.Spec
 
-	if s.Environment == "" {
-		add("spec.environment is required")
+	for _, err := range []error{
+		names.Subdomain("metadata", cu.Metadata.Name),
+		names.Label("spec.environment", s.Environment),
+	} {
+		if err != nil {
+			add("%v", err)
+		}
 	}
 	if re, err := regexp.Compile(s.Source.TagPattern); err != nil {
 		add("spec.source.tagPattern: %v", err)
