@@ -73,16 +73,23 @@ func renderCommand(args []string, stdout, stderr io.Writer) int {
 	}
 
 	env := cu.Spec.Environment
-	problems := map[string][]validate.Violation{file: validate.AppConfig(cfg, env)}
-	jobs, err := planJobs(cu, cfg.Merge(env), *gitops, problems)
+	h := component.Header{Source: *source, Digest: *digest, ConfigUpdater: cu.Metadata.Namespace + "/" + cu.Metadata.Name, Environment: env}
+	checkout, err := manifest.Open(*gitops)
 	if err != nil {
 		return usageErrorFor(stderr, "render", "%v", err)
+	}
+	problems := map[string][]validate.Violation{file: validate.AppConfig(cfg, env)}
+	jobs, err := planJobs(cu, cfg.Merge(env), *gitops, checkout, problems)
+	if err != nil {
+		return usageErrorFor(stderr, "render", "%v", err)
+	}
+	if !hasProblems(problems) {
+		verifyJobs(checkout, h, jobs, problems)
 	}
 	if n := report(stdout, problems, env); n > 0 {
 		return exitViolations
 	}
 
-	h := component.Header{Source: *source, Digest: *digest, ConfigUpdater: cu.Metadata.Namespace + "/" + cu.Metadata.Name, Environment: env}
 	if *check {
 		return checkJobs(stdout, stderr, *gitops, h, jobs)
 	}
@@ -119,11 +126,8 @@ func checkJobs(stdout, stderr io.Writer, gitops string, h component.Header, jobs
 
 // planJobs builds every target directory and works out its patches. Problems
 // are added to problems, keyed by the file or directory they belong to.
-func planJobs(cu *v1alpha1.ConfigUpdater, merged map[string]appconfig.WorkloadConfig, gitops string, problems map[string][]validate.Violation) ([]renderJob, error) {
-	checkout, err := manifest.Open(gitops)
-	if err != nil {
-		return nil, err
-	}
+func planJobs(cu *v1alpha1.ConfigUpdater, merged map[string]appconfig.WorkloadConfig, gitops string,
+	checkout *manifest.Checkout, problems map[string][]validate.Violation) ([]renderJob, error) {
 	byDir := map[string][]component.Patch{}
 	// Overlapping targets or selectors can pick the same container twice.
 	// An identical patch is kept once; a different one is a problem.
@@ -181,23 +185,4 @@ func planJobs(cu *v1alpha1.ConfigUpdater, merged map[string]appconfig.WorkloadCo
 		jobs = append(jobs, renderJob{dir, byDir[dir]})
 	}
 	return jobs, nil
-}
-
-// report prints every problem, tagged with the environment, and returns how
-// many there were.
-func report(w io.Writer, problems map[string][]validate.Violation, env string) int {
-	n := 0
-	for _, prefix := range slices.Sorted(maps.Keys(problems)) {
-		vs := slices.Clone(problems[prefix])
-		for i := range vs {
-			if vs[i].Environment == "" {
-				vs[i].Environment = env
-			}
-		}
-		validate.Sort(vs)
-		vs = slices.Compact(vs)
-		printViolations(w, prefix, vs)
-		n += len(vs)
-	}
-	return n
 }

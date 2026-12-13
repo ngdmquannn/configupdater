@@ -17,7 +17,7 @@ import (
 // Otherwise it writes a fresh directory next to it and swaps it in, so stale
 // patches disappear. It refuses to write through a symlinked app-config.
 func Write(dir string, h Header, patches []Patch) (changed bool, err error) {
-	want, err := files(h, patches)
+	want, err := Files(h, patches)
 	if err != nil {
 		return false, err
 	}
@@ -50,7 +50,7 @@ func Write(dir string, h Header, patches []Patch) (changed bool, err error) {
 // UpToDate reports whether dir/app-config already holds exactly what Write
 // would write. It never writes.
 func UpToDate(dir string, h Header, patches []Patch) (bool, error) {
-	want, err := files(h, patches)
+	want, err := Files(h, patches)
 	if err != nil {
 		return false, err
 	}

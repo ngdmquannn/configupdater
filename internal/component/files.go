@@ -61,8 +61,8 @@ type target struct {
 	Name string `json:"name"`
 }
 
-// files renders the Component as file name to content.
-func files(h Header, patches []Patch) (map[string][]byte, error) {
+// Files renders the Component as file name to content.
+func Files(h Header, patches []Patch) (map[string][]byte, error) {
 	if err := h.check(); err != nil {
 		return nil, err
 	}

@@ -210,3 +210,28 @@ func TestRenderRejectsDifferentRendersForOneWorkload(t *testing.T) {
 		t.Fatalf("exit %d, stdout %q; want the clash reported", code, stdout)
 	}
 }
+
+func TestRenderNoticesAComponentThatIsNotApplied(t *testing.T) {
+	gitops := copyExample(t)
+	k := filepath.Join(gitops, "shard-1", "kustomization.yaml")
+	data, err := os.ReadFile(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(k, []byte(strings.Replace(string(data), "components:\n  - app-config\n", "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, _ := runCmd(t, "render", "--config", exampleConfig, "--gitops", gitops, exampleAppConfig)
+	if code != exitViolations || !strings.Contains(stdout, "components: [app-config]") {
+		t.Fatalf("exit %d, stdout %q; want a hint to enable the Component", code, stdout)
+	}
+}
+
+func TestRenderPrintsEachProblemOnce(t *testing.T) {
+	_, stdout, _ := runCmd(t, "render", "--config", exampleConfig, "--gitops", copyExample(t), "testdata/violations.yaml")
+	for _, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
+		if strings.Count(stdout, line) != 1 {
+			t.Fatalf("line %q printed more than once:\n%s", line, stdout)
+		}
+	}
+}

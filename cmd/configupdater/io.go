@@ -3,7 +3,9 @@ package main
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/ngdmquannn/configupdater/internal/validate"
@@ -44,4 +46,32 @@ func printViolations(w io.Writer, prefix string, vs []validate.Violation) {
 	for _, v := range vs {
 		fmt.Fprintf(w, "%s: %s\n", prefix, v)
 	}
+}
+
+func hasProblems(problems map[string][]validate.Violation) bool {
+	for _, vs := range problems {
+		if len(vs) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// report prints every problem, tagged with the environment, and returns how
+// many there were.
+func report(w io.Writer, problems map[string][]validate.Violation, env string) int {
+	n := 0
+	for _, prefix := range slices.Sorted(maps.Keys(problems)) {
+		vs := slices.Clone(problems[prefix])
+		for i := range vs {
+			if vs[i].Environment == "" {
+				vs[i].Environment = env
+			}
+		}
+		validate.Sort(vs)
+		vs = slices.Compact(vs)
+		printViolations(w, prefix, vs)
+		n += len(vs)
+	}
+	return n
 }
