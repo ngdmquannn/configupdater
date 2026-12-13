@@ -5,10 +5,10 @@
 #   hack/verify.sh               # everything
 #   hack/verify.sh prose agents  # what the Docs workflow runs
 #
-# Checks: yaml, fixture, diagrams, prose, agents, private-terms.
+# Checks: go, lint, secrets, yaml, fixture, diagrams, prose, agents, private-terms.
 #
-# A check whose tool is missing is skipped with a warning (PyYAML, kubectl or
-# kustomize, d2). The private-terms check reads a local, never-committed list
+# A check whose tool is missing is skipped with a warning (Go, golangci-lint,
+# gitleaks, PyYAML, kubectl or kustomize, d2). The private-terms check reads a local, never-committed list
 # of regular expressions from .git/info/private-terms, one per line.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -24,13 +24,42 @@ bad()  { printf '  FAIL  %s\n' "$1"; fail=1; }
 # AGENTS.md is left out on purpose: it lists the banned words.
 prose_files=(README.md CONTRIBUTING.md SECURITY.md docs/*.md docs/proposals/*.md examples/README.md)
 
+check_go() {
+  echo "Go"
+  if ! command -v go >/dev/null; then warn "go not installed"; return; fi
+  local unformatted; unformatted=$(gofmt -l .)
+  if [ -n "$unformatted" ]; then bad "gofmt: $unformatted"
+  else pass "gofmt"; fi
+  if go vet ./... && go test ./... >/dev/null; then pass "go vet and go test"
+  else bad "go vet or go test failed (run go test ./...)"; fi
+}
+
+check_lint() {
+  echo "Go lint"
+  if ! command -v golangci-lint >/dev/null; then warn "golangci-lint not installed"; return; fi
+  if golangci-lint run ./...; then pass "golangci-lint (includes gosec)"
+  else bad "golangci-lint found issues"; fi
+}
+
+check_secrets() {
+  echo "Secrets"
+  if ! command -v gitleaks >/dev/null; then warn "gitleaks not installed"; return; fi
+  # Staged changes only; the Secrets workflow scans the full history.
+  if gitleaks git --pre-commit --staged --redact --no-banner --log-level warn .; then
+    pass "no secrets in staged changes"
+  else bad "gitleaks found a secret in staged changes"; fi
+}
+
 check_yaml() {
   echo "YAML"
   if ! python3 -I -c 'import yaml' 2>/dev/null; then warn "PyYAML not installed"; return; fi
-  if python3 -I - $(git ls-files '*.yaml' '*.yml') <<'EOF'
-import sys, yaml
-for f in sys.argv[1:]:
-    list(yaml.safe_load_all(open(f)))
+  # git ls-files -z keeps file names with spaces intact.
+  if python3 -I - <<'EOF'
+import subprocess, yaml
+out = subprocess.run(["git", "ls-files", "-z", "*.yaml", "*.yml"], capture_output=True, check=True).stdout
+for f in out.decode().split("\0"):
+    if f:
+        list(yaml.safe_load_all(open(f)))
 EOF
   then pass "all YAML files parse"; else bad "YAML parse error"; fi
 }
@@ -114,9 +143,12 @@ check_private_terms() {
 }
 
 checks=("$@")
-[ ${#checks[@]} -eq 0 ] && checks=(yaml fixture diagrams prose agents private-terms)
+[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml fixture diagrams prose agents private-terms)
 for check in "${checks[@]}"; do
   case $check in
+    go) check_go ;;
+    lint) check_lint ;;
+    secrets) check_secrets ;;
     yaml) check_yaml ;;
     fixture) check_fixture ;;
     diagrams) check_diagrams ;;

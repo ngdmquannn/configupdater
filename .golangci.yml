@@ -1,0 +1,20 @@
+version: "2"
+
+linters:
+  # The standard set (errcheck, govet, ineffassign, staticcheck, unused) plus:
+  enable:
+    - gosec # static security analysis
+    - errorlint
+    - misspell
+    - revive
+    - unconvert
+    - unparam
+  exclusions:
+    # Allows unchecked fmt.Fprint* and Close, the usual Go practice.
+    presets:
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

@@ -1,0 +1,17 @@
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: AppConfig
+workloads:
+  api:
+    flags:
+      -shutdown-timeout: 30s
+    env:
+      LD_PRELOAD: /tmp/x.so
+overrides:
+  prod:
+    api:
+      env:
+        http_proxy: http://proxy.example.com
+  staging:
+    api:
+      flags:
+        debug: $(SECRET)

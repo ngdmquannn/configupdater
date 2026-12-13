@@ -1,0 +1,6 @@
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: AppConfig
+workloads:
+  api:
+    flags:
+      regions: [eu, us]

@@ -2,3 +2,8 @@
 /.github/   @ngdmquannn
 /.githooks/ @ngdmquannn
 /hack/      @ngdmquannn
+/.goreleaser.yaml @ngdmquannn
+/.golangci.yml    @ngdmquannn
+/go.mod           @ngdmquannn
+/go.sum           @ngdmquannn
+/.gitleaks*       @ngdmquannn
