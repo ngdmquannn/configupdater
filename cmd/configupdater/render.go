@@ -130,6 +130,11 @@ func planJobs(cu *v1alpha1.ConfigUpdater, merged map[string]appconfig.WorkloadCo
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", dir, err)
 			}
+			// Every matched directory gets a Component, even an empty one, so
+			// a container removed from the AppConfig loses its old patch.
+			if _, ok := byDir[dir]; !ok {
+				byDir[dir] = []component.Patch{}
+			}
 			for _, w := range t.Workloads {
 				wc, ok := merged[w.Container]
 				if !ok {

@@ -149,3 +149,23 @@ func TestRenderCheckReportsDrift(t *testing.T) {
 		t.Error("--check must not write")
 	}
 }
+
+func TestRenderClearsAContainerNoLongerConfigured(t *testing.T) {
+	gitops := copyExample(t)
+	app := filepath.Join(t.TempDir(), "app-config.yaml")
+	if err := os.WriteFile(app, []byte("apiVersion: configupdater.ngdmquannn.github.io/v1alpha1\nkind: AppConfig\nworkloads:\n  worker: {flags: {a: \"1\"}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runCmd(t, "render", "--config", exampleConfig, "--gitops", gitops, app)
+	if code != exitOK {
+		t.Fatalf("exit %d\n%s%s", code, stdout, stderr)
+	}
+	dir := filepath.Join(gitops, "shard-1", "app-config")
+	if _, err := os.Stat(filepath.Join(dir, "shard-1.server.patch.yaml")); !os.IsNotExist(err) {
+		t.Errorf("the old patch should be gone: %v", err)
+	}
+	k, err := os.ReadFile(filepath.Join(dir, "kustomization.yaml"))
+	if err != nil || !strings.Contains(string(k), "patches: []") {
+		t.Errorf("kustomization.yaml should list no patches: %q %v", k, err)
+	}
+}

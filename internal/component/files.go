@@ -66,7 +66,7 @@ func files(h Header, patches []Patch) (map[string][]byte, error) {
 		return cmp.Or(cmp.Compare(a.Workload.Name, b.Workload.Name), cmp.Compare(a.Workload.Kind, b.Workload.Kind))
 	})
 	out := map[string][]byte{}
-	k := kustomization{APIVersion: "kustomize.config.k8s.io/v1alpha1", Kind: "Component"}
+	k := kustomization{APIVersion: "kustomize.config.k8s.io/v1alpha1", Kind: "Component", Patches: []patchRef{}}
 	for _, p := range patches {
 		name := p.Workload.Name + "." + p.Container + ".patch.yaml"
 		data, err := yaml.Marshal(operations(p))
