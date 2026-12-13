@@ -34,6 +34,16 @@ The merge request is a review aid, not a security boundary: a developer can stil
 
 Revert the change in the application repository. CI publishes a new artifact with a higher sequence number, and the controller applies it. During an incident, set `spec.suspend: true` first so the controller stops writing, then revert the GitOps repository by hand.
 
+## Can ConfigUpdater manage config files or add workloads?
+
+Not in `v1alpha1`. It writes arguments and environment variables into containers that already exist in the base manifest. It doesn't mount configuration files, and it doesn't create or remove Deployments, CronJobs, databases or brokers. A sharded stateful service shows where that boundary bites: adding a shard means a new copy of the workload with its own shard ID and database address, and a shard map file must never take a key range away from a running shard. Those changes stay with the platform team's base manifests for now. Issues [#3](https://github.com/ngdmquannn/configupdater/issues/3) and [#4](https://github.com/ngdmquannn/configupdater/issues/4) track them for `v0.2.0`.
+
+## When is ConfigUpdater not the right tool yet?
+
+When the application's structure still changes every few weeks. ConfigUpdater assumes the platform team owns the base manifests and developers own the values. If units, shards or databases keep appearing, the platform team ends up copying every structural change by hand. That's the same hand-typing that ConfigUpdater exists to remove: a missing flag silently turns a feature off while the pod stays healthy, and a flag ahead of the code crash-loops.
+
+During that phase, render the manifests in the application's CI and let the platform hydrate them into the GitOps repository, one directory per environment or shard. Once the structure settles, switch to ConfigUpdater for the values. The GitOps path stays the same, so only the generator changes.
+
 ## Does it replace argocd-image-updater?
 
 No. ConfigUpdater never changes images; it reads the image the GitOps repository deploys only to check the configuration against it. Keep using whatever updates your images today.
