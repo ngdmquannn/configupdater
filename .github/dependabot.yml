@@ -7,6 +7,9 @@ updates:
     target-branch: develop
     schedule:
       interval: weekly
+    # Wait a week after a release, so a malicious version can be pulled first.
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: build
       include: scope
@@ -19,6 +22,8 @@ updates:
     target-branch: develop
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: ci
       include: scope

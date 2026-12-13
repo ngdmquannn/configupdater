@@ -3,7 +3,13 @@
 # same checks on GitLab. To use it, set Settings > CI/CD > General pipelines
 # > CI/CD configuration file to .gitlab/ci.yml.
 #
-# Images are pinned by digest; update the tag and the digest together.
+# Images are pinned by digest; update the tag and the digest together. The
+# SAST and secret detection jobs come from GitLab's bundled templates and
+# use GitLab's analyzer images, which follow the instance's versions.
+#
+# Mark every CI/CD variable Protected and keep "Use separate caches for
+# protected branches" on, so pipelines for forks can't read them or poison
+# the shared Go cache.
 
 workflow:
   rules:
