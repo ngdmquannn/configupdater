@@ -468,6 +468,79 @@ any coordination with the image updater.
 - The `configupdater/*` branches SHOULD be protected so that only the bot can
   push to them.
 
+### Validation rules
+
+These always apply and cannot be relaxed by `policy`:
+
+- Names: flags and passthrough MUST match `^[A-Za-z0-9][A-Za-z0-9._-]*$`; env
+  names MUST match `^[A-Za-z_][A-Za-z0-9_]*$`. A leading dash is rejected
+  rather than stripped, so the same name is used for policy checks, duplicate
+  detection and rendering.
+- Values: at most 256 bytes; no control characters, no bidirectional
+  formatting characters, no `$(`.
+- Limits: at most 64 entries per workload, 8 KiB of rendered patch per
+  workload, 64 KiB per artifact. YAML anchors and aliases are rejected.
+- Duplicates: a flag already present in the base arguments (parsed according
+  to `argTemplate`) or an env name already present in the base container is
+  rejected. The controller only adds.
+- Env collisions: an env name MUST NOT equal any passthrough name or any
+  `$(NAME)` referenced anywhere in the container.
+- Reserved env names are always rejected, including `LD_*`, `DYLD_*`,
+  `*_PROXY`, `SSL_CERT_*`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`,
+  `_JAVA_OPTIONS`, `NODE_OPTIONS`, `GODEBUG`, `PATH` and `HOME`.
+- Values that look like credentials (common token prefixes, private key
+  headers) are rejected. This is a safety net; the primary control is a secret
+  scanner in CI.
+
+### Rollback and suspend
+
+- The normal rollback is a roll-forward: revert the change in the application
+  repository, CI publishes a new artifact, the controller applies it.
+- `spec.suspend: true` stops all writes. Operators can then revert the GitOps
+  repository by hand without the controller undoing it.
+- Pinning a specific artifact is intentionally not supported in `v1alpha1`;
+  it tends to be forgotten. It can be revisited based on feedback.
+
+### Security model
+
+**Placement and RBAC.** The controller runs in its own namespace. It needs no
+ClusterRole at runtime and no access to application namespaces, because it
+only reads from the registry and writes to Git:
+
+```yaml
+rules:
+  - apiGroups: ["configupdater.ngdmquannn.github.io"]
+    resources: ["configupdaters"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["configupdater.ngdmquannn.github.io"]
+    resources: ["configupdaters/status"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]            # read uncached; no list/watch
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "create", "update"]
+```
+
+Only the platform team should be able to create or edit `ConfigUpdater`
+objects; developers may be granted read access to see status.
+
+**Credentials.**
+
+| Credential | Minimum scope |
+|---|---|
+| Registry | Pull on the configuration and image repositories (referrers included). Not shared with the GitOps engine. |
+| Git | `write_repository` on one GitOps repository, Developer role, scoped by Secret annotations. Not shared with the GitOps engine. |
+| CI push | Push on the configuration repository only, available to protected branches only. |
+
+**Threats explicitly out of scope for v1alpha1.** Artifact provenance beyond
+registry access control (cosign verification is planned for `v1beta1`), and a
+malicious developer who changes flag defaults in code.
+
 ## Drawbacks
 
 - The controller generates Kustomize patches and has to resolve container
