@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -233,5 +234,44 @@ func TestRenderPrintsEachProblemOnce(t *testing.T) {
 		if strings.Count(stdout, line) != 1 {
 			t.Fatalf("line %q printed more than once:\n%s", line, stdout)
 		}
+	}
+}
+
+// withConfig writes a copy of the example ConfigUpdater with old replaced.
+func withConfig(t *testing.T, old, replacement string) string {
+	t.Helper()
+	data, err := os.ReadFile(exampleConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(string(data), old, replacement, 1)
+	if changed == string(data) {
+		t.Fatalf("%q not found in the example ConfigUpdater", old)
+	}
+	cfg := filepath.Join(t.TempDir(), "configupdater.yaml")
+	if err := os.WriteFile(cfg, []byte(changed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func TestRenderSelectorWithoutMatchIsAProblem(t *testing.T) {
+	cfg := withConfig(t, `nameSelector: "shard-*"`, `nameSelector: "nothing-*"`)
+	code, stdout, _ := runCmd(t, "render", "--config", cfg, "--gitops", copyExample(t), exampleAppConfig)
+	if code != exitViolations || !strings.Contains(stdout, `shard-1: dev/server: no Deployment matches "nothing-*"`) {
+		t.Fatalf("exit %d, stdout %q; want the selector problem", code, stdout)
+	}
+}
+
+func TestRenderLimitsTargets(t *testing.T) {
+	gitops := t.TempDir()
+	for i := 0; i <= maxTargets; i++ {
+		if err := os.MkdirAll(filepath.Join(gitops, "shard-"+strconv.Itoa(i)), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, _, stderr := runCmd(t, "render", "--config", exampleConfig, "--gitops", gitops, exampleAppConfig)
+	if code == exitOK || !strings.Contains(stderr, "the limit is 100") {
+		t.Fatalf("exit %d, stderr %q; want the target limit", code, stderr)
 	}
 }

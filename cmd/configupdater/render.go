@@ -28,6 +28,9 @@ of date directories are listed and count as problems.
 Exit status: 0 written or unchanged, 1 problems found, 2 usage or I/O error.
 `
 
+// maxTargets bounds how many directories one render builds.
+const maxTargets = 100
+
 // renderJob is the Component to write into one target directory.
 type renderJob struct {
 	dir     string
@@ -128,6 +131,7 @@ func checkJobs(stdout, stderr io.Writer, gitops string, h component.Header, jobs
 // are added to problems, keyed by the file or directory they belong to.
 func planJobs(cu *v1alpha1.ConfigUpdater, merged map[string]appconfig.WorkloadConfig, gitops string,
 	checkout *manifest.Checkout, problems map[string][]validate.Violation) ([]renderJob, error) {
+	total := 0
 	byDir := map[string][]component.Patch{}
 	// Overlapping targets or selectors can pick the same container twice.
 	// An identical patch is kept once; a different one is a problem.
@@ -136,6 +140,9 @@ func planJobs(cu *v1alpha1.ConfigUpdater, merged map[string]appconfig.WorkloadCo
 		dirs, err := manifest.Targets(gitops, t.Path)
 		if err != nil {
 			return nil, err
+		}
+		if total += len(dirs); total > maxTargets {
+			return nil, fmt.Errorf("the targets match more than %d directories; the limit is %d", total-1, maxTargets)
 		}
 		for _, dir := range dirs {
 			rm, err := checkout.Build(dir)
@@ -155,7 +162,8 @@ func planJobs(cu *v1alpha1.ConfigUpdater, merged map[string]appconfig.WorkloadCo
 				}
 				containers, err := manifest.Workloads(rm, w)
 				if err != nil {
-					return nil, fmt.Errorf("%s: %w", dir, err)
+					problems[dir] = append(problems[dir], validate.Violation{Workload: w.Container, Rule: validate.RuleRender, Message: err.Error()})
+					continue
 				}
 				envMode := w.Render.As == v1alpha1.RenderEnv
 				out, vs := render.Workload(w.Render, w.Container, wc)
