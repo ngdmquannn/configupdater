@@ -2,7 +2,7 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) ![Status: design](https://img.shields.io/badge/status-design-orange)
 
-ConfigUpdater lets application teams change their own runtime configuration (flags, arguments, environment variables) through GitOps, and it won't deploy a value that the running image doesn't support.
+ConfigUpdater lets application teams change their own runtime configuration (flags, arguments, environment variables) through GitOps, and it won't deploy a flag that the image doesn't declare.
 
 > [!NOTE]
 > ConfigUpdater is in the design phase: there's a [proposal](docs/proposals/0001-configupdater.md) and examples, but no code yet. Feedback on the design is welcome in issues.
@@ -26,14 +26,14 @@ ConfigUpdater works like [argocd-image-updater](https://github.com/argoproj-labs
 
 1. You keep the values in `app-config.yaml` in your application repository. When it changes, CI pushes it to your registry as an OCI artifact.
 2. When CI builds an image, it attaches a flag schema: the list of flags and environment variables that binary accepts.
-3. The controller checks the newest configuration against the platform team's policy and against the schema of the image that's running now.
+3. The controller checks the newest configuration against the platform team's policy and against the schema of the image your GitOps repository deploys.
 4. If both checks pass, it commits the change to the GitOps repository, or opens a merge request for protected branches. Argo CD or Flux applies it like any other commit.
 
-If the running image doesn't declare a flag yet, nothing is written. The controller reports `SchemaMismatch` and tries again after the next image rollout.
+If that image doesn't declare a flag yet, nothing is written. The controller reports `SchemaMismatch` and tries again once the image updater deploys a newer image.
 
 ## Example
 
-You change one value in your application repository:
+You add a flag in the same commit as the code that reads it:
 
 ```yaml
 # app-config.yaml
@@ -42,11 +42,11 @@ kind: AppConfig
 workloads:
   api:
     flags:
-      checkout-v2: "true"   # was "false"
+      checkout-v2: "true"   # new
       cart-ttl: 30m
 ```
 
-Once the running `shop-api` image declares `checkout-v2`, ConfigUpdater writes a Kustomize Component to the GitOps repository, and the `api` container starts with:
+Once the deployed `shop-api` image declares `checkout-v2`, ConfigUpdater writes a Kustomize Component to the GitOps repository, and the `api` container starts with:
 
 ```yaml
 args:
@@ -55,11 +55,24 @@ args:
   - -checkout-v2=true                # from app-config.yaml
 ```
 
-The platform team decides where this goes and what you're allowed to set, in a `ConfigUpdater` resource: which directories and containers receive the values, which flag names are allowed, how flags are spelled (`-name=value`, `--var NAME=value`, `-Dname=value` or environment variables), and whether changes need a merge request. You can't override anything the base manifest already sets, and secrets stay in your secret store. See [`examples/`](examples/) for complete files, including a GitOps fixture you can build with `kubectl kustomize`.
+The platform team decides the rest in a `ConfigUpdater` resource:
+
+- which directories and containers receive the values
+- which flag and variable names you're allowed to set
+- how flags are spelled: `-name=value`, `--var NAME=value`, `-Dname=value` or environment variables
+- whether changes land as commits or as merge requests
+
+You can't override anything the base manifest already sets, and secrets stay in your secret store. See [`examples/`](examples/) for complete files, including a GitOps fixture you can build with `kubectl kustomize`.
+
+## Requirements
+
+- Argo CD or Flux, deploying Kustomize overlays
+- An OCI registry that supports the referrers API (OCI 1.1), such as Harbor 2.8 or later
+- GitLab, if you want changes as merge requests; direct commits work with any Git host
 
 ## Compared with other tools
 
-| Tool | What it updates | Checks values against the running image |
+| Tool | What it updates | Checks names against the deployed image |
 |---|---|---|
 | ConfigUpdater | Flags, arguments and env in Git | Yes |
 | [argocd-image-updater](https://github.com/argoproj-labs/argocd-image-updater) | Image tags in Git | No |
