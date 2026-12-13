@@ -10,6 +10,20 @@ Release archives arrive with v0.1.0. Until then, build the command from source w
 go install github.com/ngdmquannn/configupdater/cmd/configupdater@develop
 ```
 
+### Verify a release download
+
+Each release has a `checksums.txt` file with the SHA-256 of every archive, signed with a keyless [cosign](https://docs.sigstore.dev/) signature from the release workflow. Download the archive, `checksums.txt` and `checksums.txt.sigstore.json`, then check the signature and the archive:
+
+```sh
+cosign verify-blob checksums.txt \
+  --bundle checksums.txt.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/ngdmquannn/configupdater/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+sha256sum --ignore-missing -c checksums.txt
+```
+
+In CI, pin the archive's SHA-256 instead, as the [CI example](../examples/ci/gitlab-ci.yml) does with `CONFIGUPDATER_SHA256`.
+
 ## Check the file
 
 Run it with the path to the file:

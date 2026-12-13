@@ -8,7 +8,7 @@ Building v0.1.0. The proposal, docs and examples are written, and `configupdater
 
 ## Next
 
-1. Review and merge `feat/lint-cli` into `develop`.
+1. Review and merge `feat/lint-cli` into `develop`. It adds a release workflow (goreleaser, SHA-256 checksums, cosign signatures) that runs on a `v*` tag; no tag has been pushed.
 2. Milestone 2: the renderer and `configupdater render`.
 
 Later milestones, in order: the registry client, the controller with `Direct` write-back, GitLab merge requests, packaging (image, Helm chart, `install.yaml`), end-to-end tests.
