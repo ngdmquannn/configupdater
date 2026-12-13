@@ -13,6 +13,36 @@ api-version: configupdater.ngdmquannn.github.io/v1alpha1
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted
 as described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
+## Table of Contents
+
+- [Summary](#summary)
+- [Motivation](#motivation)
+  - [Goals](#goals)
+  - [Non-Goals](#non-goals)
+- [Proposal](#proposal)
+  - [User Stories](#user-stories)
+  - [Notes, Constraints and Caveats](#notes-constraints-and-caveats)
+  - [Risks and Mitigations](#risks-and-mitigations)
+- [Design Details](#design-details)
+  - [Overview](#overview)
+  - [AppConfig file format](#appconfig-file-format)
+  - [ConfigUpdater API](#configupdater-api)
+  - [Controller guardrails](#controller-guardrails)
+  - [CI contract](#ci-contract)
+  - [Reconciliation](#reconciliation)
+  - [Rendering and write-back](#rendering-and-write-back)
+  - [Pull request mode](#pull-request-mode)
+  - [Validation rules](#validation-rules)
+  - [Rollback and suspend](#rollback-and-suspend)
+  - [Security model](#security-model)
+  - [Observability](#observability)
+  - [Distribution and installation](#distribution-and-installation)
+  - [Test Plan](#test-plan)
+  - [Graduation Criteria](#graduation-criteria)
+- [Drawbacks](#drawbacks)
+- [Alternatives](#alternatives)
+- [Implementation History](#implementation-history)
+
 ## Summary
 
 Application developers own a set of runtime flags, arguments and environment
