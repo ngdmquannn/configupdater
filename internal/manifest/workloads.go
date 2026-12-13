@@ -10,6 +10,7 @@ import (
 	"sigs.k8s.io/kustomize/api/resmap"
 
 	"github.com/ngdmquannn/configupdater/api/v1alpha1"
+	"github.com/ngdmquannn/configupdater/internal/names"
 )
 
 // Container is one selected container in the built output: where it is and
@@ -35,6 +36,10 @@ func Workloads(rm resmap.ResMap, w v1alpha1.Workload) ([]Container, error) {
 	for _, r := range rm.Resources() {
 		if r.GetKind() != w.Kind || !nameMatches(w, r.GetName()) {
 			continue
+		}
+		// The name becomes part of a patch file name.
+		if err := names.Subdomain(w.Kind, r.GetName()); err != nil {
+			return nil, err
 		}
 		obj, err := r.Map()
 		if err != nil {

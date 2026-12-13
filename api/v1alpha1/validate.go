@@ -97,8 +97,8 @@ func (w Workload) problems(at string) []string {
 	} else if w.NameSelector != "" && !validGlob(w.NameSelector) {
 		add("nameSelector: invalid glob %q", w.NameSelector)
 	}
-	if w.Container == "" {
-		add("container is required")
+	if err := names.Label("container", w.Container); err != nil {
+		add("%v", err)
 	}
 	if w.Render.As != RenderArgs && w.Render.As != RenderEnv {
 		add("render.as must be Args or Env")
