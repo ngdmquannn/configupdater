@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - deployment.yaml
+
+# Enabled once by the platform team. The directory itself is written by
+# configupdater.
+components:
+  - app-config
+
+# Written by the image updater, not by configupdater.
+images:
+  - name: registry.example.com/game/arena-server
+    newTag: dev-1042-a1b2c3d4
