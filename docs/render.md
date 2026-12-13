@@ -4,7 +4,7 @@
 
 ## Try it on the example
 
-You need Go 1.26 or later and `kubectl`. From a clone of this repository:
+You need Go 1.27 or later and `kubectl`. From a clone of this repository:
 
 ```sh
 go build -o bin/configupdater ./cmd/configupdater

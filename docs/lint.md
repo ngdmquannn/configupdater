@@ -4,7 +4,7 @@
 
 ## Install
 
-Release archives start with v0.1.0. Until then, build from source with Go 1.26 or later:
+Release archives start with v0.1.0. Until then, build from source with Go 1.27 or later:
 
 ```sh
 go install github.com/ngdmquannn/configupdater/cmd/configupdater@develop
