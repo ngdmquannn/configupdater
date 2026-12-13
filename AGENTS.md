@@ -4,7 +4,7 @@ Instructions for coding agents (and humans) working in this repository. Read thi
 
 ## Project
 
-ConfigUpdater is a Kubernetes controller, in the design phase, that delivers application-owned runtime configuration (flags, arguments, environment variables) from an OCI artifact to a GitOps repository, after checking it against a flag schema attached to the image that repository deploys. The `configupdater` CLI is being built first.
+ConfigUpdater is a Kubernetes controller, under development, that delivers application-owned runtime configuration (flags, arguments, environment variables) from an OCI artifact to a GitOps repository, after checking it against a flag schema attached to the image that repository deploys. The `configupdater lint` command exists; the controller doesn't yet.
 
 The source of truth for behavior is [docs/proposals/0001-configupdater.md](docs/proposals/0001-configupdater.md). [docs/status.md](docs/status.md) says what's in progress and what's next; read it at the start of every session and update it when you finish.
 
@@ -16,7 +16,7 @@ The source of truth for behavior is [docs/proposals/0001-configupdater.md](docs/
 - `docs/decisions/`: decision records for changes to the proposal
 - `docs/status.md`: current phase, next steps, open questions
 - `docs/diagrams/*.d2`: diagram sources; `docs/assets/*.svg` are generated from them
-- `cmd/configupdater/`: the CLI entry point and its subcommands; `internal/`: packages the CLI and controller share, one job each
+- `cmd/configupdater/`: the CLI entry point and its subcommands; `internal/`: packages shared by the CLI and, later, the controller
 - `examples/`: complete AppConfig and ConfigUpdater files, CI jobs, and a GitOps fixture that must keep building
 - `hack/verify.sh`: every check the repository relies on (`hack/` is the Kubernetes convention for developer scripts)
 - `.githooks/`: pre-commit and commit-msg hooks; `.github/workflows/`: CI

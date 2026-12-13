@@ -4,12 +4,13 @@ This page is the handoff point between work sessions. Update it in the same comm
 
 ## Current phase
 
-Building v0.1.0. The proposal, docs and examples are written, and `configupdater lint` is on the `feat/lint-cli` branch with tests, lint, gosec, govulncheck and gitleaks in CI.
+Building v0.1.0. The proposal, docs and examples are written, and `configupdater lint` is written, with tests, golangci-lint, gosec, govulncheck and gitleaks in CI.
 
 ## Next
 
-1. Review and merge `feat/lint-cli` into `develop`. It adds a release workflow (goreleaser, SHA-256 checksums, cosign signatures) that runs on a `v*` tag; no tag has been pushed.
-2. Milestone 2: the renderer and `configupdater render`.
+1. Review and merge `feat/lint-cli` into `develop`. It adds a release workflow (goreleaser, SHA-256 checksums, cosign signatures) that runs on a `vX.Y.Z` tag on the `release` branch; no tag has been pushed.
+2. Add a tag ruleset on GitHub so only the maintainer can push `v*` tags.
+3. Milestone 2: the renderer and `configupdater render`. It must apply the env name rules, including reserved names, to flags rendered with `render.as: Env` (see [decision 0001](decisions/0001-tighter-validation-rules.md)).
 
 Later milestones, in order: the registry client, the controller with `Direct` write-back, GitLab merge requests, packaging (image, Helm chart, `install.yaml`), end-to-end tests.
 

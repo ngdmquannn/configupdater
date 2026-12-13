@@ -1,10 +1,10 @@
 # Lint app-config.yaml in CI
 
-`configupdater lint` checks an `app-config.yaml` before it leaves the application repository. It applies the same validation rules the controller will apply, and it can check the file against the flag schema of a new image. Run it in CI so a bad name or a removed flag fails the pipeline instead of reaching the GitOps repository.
+`configupdater lint` checks an `app-config.yaml` before it leaves the application repository. It applies the validation rules that need only the file, and it can check the file against the flag schema of a new image. Run it in CI so a bad name or a removed flag fails the pipeline instead of reaching the GitOps repository.
 
 ## Install
 
-Release archives arrive with v0.1.0. Until then, build the command from source with Go 1.26 or later:
+Release archives start with v0.1.0. Until then, build from source with Go 1.26 or later:
 
 ```sh
 go install github.com/ngdmquannn/configupdater/cmd/configupdater@develop
@@ -17,7 +17,7 @@ Each release has a `checksums.txt` file with the SHA-256 of every archive, signe
 ```sh
 cosign verify-blob checksums.txt \
   --bundle checksums.txt.sigstore.json \
-  --certificate-identity-regexp '^https://github.com/ngdmquannn/configupdater/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-identity-regexp '^https://github.com/ngdmquannn/configupdater/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 sha256sum --ignore-missing -c checksums.txt
 ```
@@ -38,11 +38,11 @@ The command checks the defaults in `workloads` and the result of merging each en
 configupdater lint --environment prod app-config.yaml
 ```
 
-An environment with no overrides is valid; it uses the defaults.
+If `--environment` names an environment with no overrides, lint checks the defaults and prints a note on standard error, so a misspelled name doesn't pass unnoticed.
 
 ## Check against a flag schema
 
-A flag schema lists the flags and env names one image accepts. Pass the schema and the container in `workloads` that runs the image:
+A flag schema lists the flags and env names one image accepts. Passthrough names count as flags. Pass the schema and the container in `workloads` that runs the image:
 
 ```sh
 configupdater lint --schema flagschema.json --container api app-config.yaml
@@ -60,23 +60,25 @@ app-config.yaml: prod/api/http_proxy: http_proxy is a reserved environment varia
 app-config.yaml: staging/api/debug: value contains "$("; list the variable under passthrough instead
 ```
 
+A problem with a whole container, such as too many entries, leaves out the name: `file: environment/container: message`. If the file can't be parsed, each line is `file: message`, usually with a line number.
+
 The exit status tells your pipeline what happened:
 
 | Status | Meaning |
 |---|---|
 | 0 | No problems. |
 | 1 | Problems found, or the file isn't a valid AppConfig. |
-| 2 | Usage or I/O error, such as a missing file or `--schema` without `--container`. |
+| 2 | Usage or I/O error, such as a missing file, an invalid flag schema or `--schema` without `--container`. |
 
 ## What lint checks
 
 Lint applies the rules from the proposal's [Validation rules](proposals/0001-configupdater.md#validation-rules) that need only the file:
 
-- **Format**: one YAML document of at most 64 KiB, no anchors or aliases, no unknown keys, scalar values only
-- **Names**: flag and passthrough names match `^[A-Za-z0-9][A-Za-z0-9._-]*$`, env names match `^[A-Za-z_][A-Za-z0-9_]*$`, with no leading dash
-- **Values**: at most 256 bytes, no control or bidirectional characters, no `$(`, nothing that looks like a token or private key
-- **Env names**: reserved names such as `LD_PRELOAD`, `HTTP_PROXY` and `PATH` are rejected, in any case
-- **Limits**: at most 64 entries per container
+- **Format**: one YAML mapping of at most 64 KiB in valid UTF-8, with no anchors, aliases, merge keys, explicit tags, or unknown or duplicate keys, and scalar values only
+- **Names**: flag and passthrough names match `^[A-Za-z0-9][A-Za-z0-9._-]*$`, env names match `^[A-Za-z_][A-Za-z0-9_]*$`, and a leading dash gets its own error; workload and environment names are DNS-1123 labels
+- **Values**: at most 256 bytes, no control, invisible or bidirectional characters, no `$(`, nothing that looks like a token or private key
+- **Env names**: reserved names such as `LD_PRELOAD`, `HTTP_PROXY` and `PATH` are rejected regardless of letter case, and an env name can't also be listed under `passthrough`
+- **Limits**: at most 64 entries per container, 64 containers and 64 environments
 - **Overrides**: every container in `overrides` exists in `workloads`
 
-The controller also checks rules that need the ConfigUpdater or the base manifest, such as `policy`, flags already present in the base arguments, and env names that collide with passthrough names. Lint can't see those, so a file that passes lint can still be rejected there.
+The controller also checks rules that need the ConfigUpdater or the base manifest: `policy`, flags already present in the base arguments, env names that collide with a `$(NAME)` reference in the base container, and env name rules for flags rendered with `render.as: Env`. Lint can't see those, so a file that passes lint can still be rejected there.

@@ -11,7 +11,7 @@ For anything larger than a typo, open an issue before you send a pull request. T
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit subjects, for example `docs(proposal): clarify passthrough`.
 - Sign off your commits (`git commit -s`) to certify the [Developer Certificate of Origin](https://developercertificate.org/).
 - Run `git config core.hooksPath .githooks` once after cloning. The hooks run `hack/verify.sh` and check your commit messages, the same checks CI runs.
-- Install Go, [golangci-lint](https://golangci-lint.run/) and [gitleaks](https://github.com/gitleaks/gitleaks) so the hooks can run every check. A check whose tool is missing is skipped locally but still runs in CI.
+- Install the tools `hack/verify.sh` uses so the hooks can run every check: Go, [golangci-lint](https://golangci-lint.run/), [gitleaks](https://github.com/gitleaks/gitleaks), PyYAML, `kubectl` or `kustomize`, and `d2`. A check whose tool is missing is skipped locally; CI runs the ones that matter for each change.
 
 ## License for contributions
 
