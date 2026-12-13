@@ -13,10 +13,10 @@ const (
 	exampleGitops    = "../../examples/sharded-server/gitops"
 )
 
-// copyTree copies a directory of regular files for a test to change.
-func copyTree(t *testing.T, src string) string {
+// copyExample copies the example GitOps checkout for a test to change.
+func copyExample(t *testing.T) string {
 	t.Helper()
-	dst := t.TempDir()
+	src, dst := exampleGitops, t.TempDir()
 	err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -38,7 +38,7 @@ func copyTree(t *testing.T, src string) string {
 }
 
 func TestRenderExample(t *testing.T) {
-	gitops := copyTree(t, exampleGitops)
+	gitops := copyExample(t)
 	code, stdout, stderr := runCmd(t, "render", "--config", exampleConfig, "--gitops", gitops, exampleAppConfig)
 	if code != exitOK {
 		t.Fatalf("exit %d\n%s%s", code, stdout, stderr)
@@ -56,7 +56,7 @@ func TestRenderExample(t *testing.T) {
 }
 
 func TestRenderStopsOnProblems(t *testing.T) {
-	gitops := copyTree(t, exampleGitops)
+	gitops := copyExample(t)
 	cfg := filepath.Join(t.TempDir(), "configupdater.yaml")
 	data, err := os.ReadFile(exampleConfig)
 	if err != nil {
@@ -66,17 +66,22 @@ func TestRenderStopsOnProblems(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte(strict), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	patch := filepath.Join(gitops, "shard-1", "app-config", "shard-1.server.patch.yaml")
+	before, _ := os.ReadFile(patch)
+	if err := os.WriteFile(patch, append(before, '#'), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	code, stdout, _ := runCmd(t, "render", "--config", cfg, "--gitops", gitops, exampleAppConfig)
 	if code != exitViolations || !strings.Contains(stdout, "dev/server/ARENA_LOADTEST: denied by the ConfigUpdater policy") {
 		t.Fatalf("exit %d, stdout %q; want the policy problem", code, stdout)
 	}
-	if _, err := os.Stat(filepath.Join(gitops, "shard-1", "app-config", "server.patch.yaml")); err != nil {
-		t.Errorf("render changed the checkout despite a problem: %v", err)
+	if after, _ := os.ReadFile(patch); string(after) != string(before)+"#" {
+		t.Error("render changed the checkout despite a problem")
 	}
 }
 
 func TestRenderReportsBaseConflicts(t *testing.T) {
-	gitops := copyTree(t, exampleGitops)
+	gitops := copyExample(t)
 	dep := filepath.Join(gitops, "shard-1", "deployment.yaml")
 	data, err := os.ReadFile(dep)
 	if err != nil {
@@ -105,5 +110,42 @@ func TestRenderUsageErrors(t *testing.T) {
 				t.Fatalf("exit %d, stderr %q; want 2", code, stderr)
 			}
 		})
+	}
+}
+
+// exampleRender renders the sharded-server example with the header values
+// its committed fixture records.
+func exampleRender(t *testing.T, gitops string, extra ...string) (int, string) {
+	t.Helper()
+	args := append([]string{"render", "--config", exampleConfig, "--gitops", gitops,
+		"--source", "registry.example.com/game/arena-config:dev-1043-e5f6a7b8",
+		"--digest", "sha256:0000000000000000000000000000000000000000000000000000000000000000"}, extra...)
+	code, stdout, stderr := runCmd(t, append(args, exampleAppConfig)...)
+	return code, stdout + stderr
+}
+
+func TestRenderCheckMatchesCommittedExample(t *testing.T) {
+	if code, out := exampleRender(t, exampleGitops, "--check"); code != exitOK {
+		t.Fatalf("examples/sharded-server/gitops is out of date; regenerate it with render (exit %d):\n%s", code, out)
+	}
+}
+
+func TestRenderCheckReportsDrift(t *testing.T) {
+	gitops := copyExample(t)
+	patch := filepath.Join(gitops, "shard-1", "app-config", "shard-1.server.patch.yaml")
+	data, err := os.ReadFile(patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(patch, []byte(strings.Replace(string(data), "ARENA_ENV=dev", "ARENA_ENV=prod", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out := exampleRender(t, gitops, "--check")
+	if code != exitViolations || !strings.Contains(out, "shard-1/app-config: out of date") {
+		t.Fatalf("exit %d, output %q; want the drift reported", code, out)
+	}
+	after, _ := os.ReadFile(patch)
+	if !strings.Contains(string(after), "ARENA_ENV=prod") {
+		t.Error("--check must not write")
 	}
 }

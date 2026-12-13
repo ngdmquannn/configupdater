@@ -51,3 +51,20 @@ func TestWriteLimitsAndSymlinks(t *testing.T) {
 		t.Error("Write followed a symlinked app-config")
 	}
 }
+
+func TestUpToDate(t *testing.T) {
+	dir := t.TempDir()
+	patches := []Patch{shard("shard-1", "-a=1")}
+	if ok, err := UpToDate(dir, header, patches); ok || err != nil {
+		t.Fatalf("UpToDate before writing = %v, %v; want false", ok, err)
+	}
+	if _, err := Write(dir, header, patches); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := UpToDate(dir, header, patches); !ok || err != nil {
+		t.Fatalf("UpToDate after writing = %v, %v; want true", ok, err)
+	}
+	if ok, _ := UpToDate(dir, header, []Patch{shard("shard-1", "-a=2")}); ok {
+		t.Fatal("UpToDate should notice a changed value")
+	}
+}

@@ -46,6 +46,16 @@ func Write(dir string, h Header, patches []Patch) (changed bool, err error) {
 	return true, os.Rename(tmp, target)
 }
 
+// UpToDate reports whether dir/app-config already holds exactly what Write
+// would write. It never writes.
+func UpToDate(dir string, h Header, patches []Patch) (bool, error) {
+	want, err := files(h, patches)
+	if err != nil {
+		return false, err
+	}
+	return same(filepath.Join(dir, manifest.ComponentDir), want), nil
+}
+
 // same reports whether dir holds exactly the files in want.
 func same(dir string, want map[string][]byte) bool {
 	entries, err := os.ReadDir(dir)

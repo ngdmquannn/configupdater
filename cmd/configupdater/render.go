@@ -18,11 +18,12 @@ import (
 	"github.com/ngdmquannn/configupdater/internal/validate"
 )
 
-const renderUsage = `usage: configupdater render --config FILE --gitops DIR [--source REF] [--digest SHA] FILE
+const renderUsage = `usage: configupdater render --config FILE --gitops DIR [--source REF] [--digest SHA] [--check] FILE
 
 Renders FILE, an app-config.yaml, into <target>/app-config/ for every target
 of the ConfigUpdater in --config, inside the GitOps checkout --gitops. Nothing
-is written if any check fails.
+is written if any check fails. With --check, nothing is written either; out
+of date directories are listed and count as problems.
 Exit status: 0 written or unchanged, 1 problems found, 2 usage or I/O error.
 `
 
@@ -40,6 +41,7 @@ func renderCommand(args []string, stdout, stderr io.Writer) int {
 	gitops := fs.String("gitops", "", "GitOps checkout to write into")
 	source := fs.String("source", "local", "artifact reference recorded in the header")
 	digest := fs.String("digest", "", "artifact digest recorded in the header")
+	check := fs.Bool("check", false, "report out of date directories instead of writing")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitOK
@@ -80,6 +82,9 @@ func renderCommand(args []string, stdout, stderr io.Writer) int {
 	}
 
 	h := component.Header{Source: *source, Digest: *digest, ConfigUpdater: cu.Metadata.Namespace + "/" + cu.Metadata.Name, Environment: env}
+	if *check {
+		return checkJobs(stdout, stderr, *gitops, h, jobs)
+	}
 	for _, j := range jobs {
 		changed, err := component.Write(filepath.Join(*gitops, j.dir), h, j.patches)
 		if err != nil {
@@ -92,6 +97,23 @@ func renderCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s/%s: %s\n", j.dir, manifest.ComponentDir, state)
 	}
 	return exitOK
+}
+
+// checkJobs lists every target whose app-config differs from what render
+// would write, without writing.
+func checkJobs(stdout, stderr io.Writer, gitops string, h component.Header, jobs []renderJob) int {
+	code := exitOK
+	for _, j := range jobs {
+		ok, err := component.UpToDate(filepath.Join(gitops, j.dir), h, j.patches)
+		if err != nil {
+			return usageErrorFor(stderr, "render", "%s: %v", j.dir, err)
+		}
+		if !ok {
+			fmt.Fprintf(stdout, "%s/%s: out of date\n", j.dir, manifest.ComponentDir)
+			code = exitViolations
+		}
+	}
+	return code
 }
 
 // planJobs builds every target directory and works out its patches. Problems
