@@ -184,7 +184,7 @@ overrides:                    # keyed by spec.environment
 | `workloads` | map[string]WorkloadConfig | Defaults for every environment. |
 | `overrides` | map[string]map[string]WorkloadConfig | Per-environment values, merged key by key over `workloads`. |
 
-**WorkloadConfig**
+Each `WorkloadConfig` has these fields:
 
 | Field | Type | Description |
 |---|---|---|
@@ -241,7 +241,7 @@ spec:
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `source.repository` | string | yes | | OCI repository holding the AppConfig artifacts. Its host MUST be in the controller's `allowedRegistries`. |
-| `source.tagPattern` | string (RE2) | yes | | Tags that do not match are ignored. MUST contain a numeric named group `seq`; the tag with the highest `seq` wins. |
+| `source.tagPattern` | string (RE2) | yes | | Tags that do not match are ignored. MUST contain a numeric named group `seq`, which orders tags: the highest `seq` wins. A named group `rev` is optional and informational; its value is shown in status and merge requests. |
 | `source.credentials.secretRef.name` | string | no | | Registry credentials in the controller namespace. |
 | `environment` | string | yes | | Selects `overrides.<environment>`. |
 | `writeBack.repository` | string | yes | | GitOps repository. Its host MUST be in `allowedGitHosts`. |
@@ -344,7 +344,7 @@ metadata:
 
 ### Reconciliation
 
-```
+```text
 cfg = the tag with the highest seq that matches source.tagPattern
       resolve its digest, fetch it with a size limit, parse it as strict YAML 1.2
 merged = workloads, with overrides[spec.environment] merged on top
