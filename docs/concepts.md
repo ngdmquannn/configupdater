@@ -64,15 +64,20 @@ The file isn't a Kubernetes resource, and nothing applies it to a cluster. Whene
 
 The controller passes values through as written. It parses the file as YAML 1.2, so `on` stays the string `on`; if your application only treats `"on"` as enabled, write `"on"`, not `true`.
 
-An AppConfig uses these fields:
+An AppConfig has two top-level fields:
+
+| Field | Meaning |
+|---|---|
+| `workloads` | Defaults for every environment, keyed by container name. |
+| `overrides` | Per-environment values merged on top of the defaults, keyed by environment and then container name. |
+
+Each container entry, in either place, can set:
 
 | Field | Meaning |
 |---|---|
 | `flags` | Values appended to the container arguments, or rendered as env entries, depending on the workload's `render` settings. |
 | `env` | Extra environment variables. Add-only: an existing variable can't be overridden. |
 | `passthrough` | Names of values already present in the pod, usually from a secret. Rendered as `NAME=$(NAME)` so the kubelet fills them in. |
-| `workloads` | Defaults for every environment, keyed by container name. |
-| `overrides` | Per-environment values merged on top of the defaults. |
 
 ## The ConfigUpdater resource
 
@@ -96,7 +101,7 @@ The flag schema is a JSON document that CI attaches to each image as an OCI refe
 
 Each project decides how to produce the list. For a Go service, CI can parse the output of `-help`.
 
-Before writing anything, the controller checks the configuration against the schema of the image the GitOps repository deploys, which it reads from the built manifests. The controller has no access to application namespaces, so it never asks the cluster what's running. If the configuration needs a newer image, the controller reports `Ready=False, reason=SchemaMismatch` and waits until that image is rolled out. The image updater doesn't need to coordinate with ConfigUpdater: the next reconcile sees the new image, and the check passes.
+Before writing anything, the controller checks the configuration against the schema of the image the GitOps repository deploys, which it reads from the built manifests. The controller has no access to application namespaces, so it never asks the cluster what's running. If the configuration needs a newer image, the controller reports `Ready=False, reason=SchemaMismatch` and waits until the GitOps repository references that image. The image updater doesn't need to coordinate with ConfigUpdater: the next reconcile sees the new image, and the check passes.
 
 A configuration reaches the cluster through one of these paths:
 
