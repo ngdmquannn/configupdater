@@ -85,7 +85,7 @@ ConfigUpdater doesn't update images, so keep using your image updater alongside 
 
 ## Status
 
-The design is written and open for review. The first command, [`configupdater lint`](docs/lint.md), checks `app-config.yaml` in CI. Until v0.1.0, you build it from source. The controller, the Helm chart and GitLab merge requests come after that.
+The design is written and open for review. Two commands work today, built from source: [`configupdater lint`](docs/lint.md) checks `app-config.yaml` in CI, and [`configupdater render`](docs/render.md) writes the Component the controller would commit. The controller, the Helm chart and GitLab merge requests come next.
 
 ## Learn more
 

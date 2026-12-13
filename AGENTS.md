@@ -16,7 +16,7 @@ The source of truth for behavior is [docs/proposals/0001-configupdater.md](docs/
 - `docs/decisions/`: decision records for changes to the proposal
 - `docs/status.md`: current phase, next steps, open questions
 - `docs/diagrams/*.d2`: diagram sources; `docs/assets/*.svg` are generated from them
-- `cmd/configupdater/`: the CLI entry point and its subcommands; `internal/`: packages shared by the CLI and, later, the controller
+- `cmd/configupdater/`: the CLI entry point and its subcommands; `api/v1alpha1/`: the ConfigUpdater types; `internal/`: packages shared by the CLI and, later, the controller
 - `examples/`: complete AppConfig and ConfigUpdater files, CI jobs, and a GitOps fixture that must keep building
 - `hack/verify.sh`: every check the repository relies on (`hack/` is the Kubernetes convention for developer scripts)
 - `.githooks/`: pre-commit and commit-msg hooks; `.github/workflows/`: CI
