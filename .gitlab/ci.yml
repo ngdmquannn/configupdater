@@ -64,7 +64,7 @@ repo-checks:
     - echo "${KUBECTL_SHA256}  /usr/local/bin/kubectl" | sha256sum -c -
     - chmod +x /usr/local/bin/kubectl
   script:
-    - hack/verify.sh prose agents yaml fixture
+    - hack/verify.sh prose agents yaml fixture scripts
 
 commit-messages:
   extends: .go

@@ -1,0 +1,85 @@
+#!/bin/sh
+# A stand-in for oras that test/ci-scripts/run.sh puts on PATH. It keeps
+# each repository in a directory under STUB_REGISTRY and supports what the
+# scripts in examples/ci use: repo tags, resolve, pull, push and tag.
+#
+# Every call is appended to $STUB_REGISTRY/log. Test hooks:
+#   STUB_TAGS_ERROR      repo tags fails with this message
+#   $STUB_REGISTRY/hook-push  run once with sh after the next push, to play
+#                        another job that moves a tag meanwhile
+set -eu
+set -f
+reg=${STUB_REGISTRY:?}
+cmd=$1; shift
+if [ "$cmd" = repo ]; then cmd=repo-$1; shift; fi
+echo "$cmd $*" >>"$reg/log"
+
+out="" format="" pos=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --plain-http) ;;
+    -o | --output) out=$2; shift ;;
+    --format) format=$2; shift ;;
+    --format=*) format=${1#--format=} ;;
+    --artifact-type) shift ;;
+    -*) echo "stub oras: unknown flag $1" >&2; exit 2 ;;
+    *) pos="$pos $1" ;;
+  esac
+  shift
+done
+# shellcheck disable=SC2086 # refs and file names here have no spaces
+set -- $pos
+
+dir() { printf '%s/%s' "$reg" "$(printf '%s' "$1" | sed 's|[/:]|_|g')"; }
+# split REF sets r (repository directory) and either t (tag) or d (digest).
+split() {
+  t="" d=""
+  case $1 in
+    *@*) r=$(dir "${1%@*}") d=${1#*@} ;;
+    *) r=$(dir "${1%:*}") t=${1##*:} ;;
+  esac
+}
+# digest_of REF prints the digest REF names, or fails like registry:2.
+digest_of() {
+  split "$1"
+  if [ -n "$t" ]; then
+    [ -f "$r/tags/$t" ] || { echo "Error response from registry: failed to resolve digest: $1: not found" >&2; exit 1; }
+    cat "$r/tags/$t"
+  else
+    [ -d "$r/blobs/${d#sha256:}" ] || { echo "Error response from registry: $1: not found" >&2; exit 1; }
+    echo "$d"
+  fi
+}
+
+case $cmd in
+  repo-tags)
+    [ -z "${STUB_TAGS_ERROR-}" ] || { echo "$STUB_TAGS_ERROR" >&2; exit 1; }
+    r=$(dir "$1")
+    [ -d "$r/tags" ] || { echo "Error response from registry: name unknown: repository name not known to registry" >&2; exit 1; }
+    ls "$r/tags"
+    ;;
+  resolve) digest_of "$1" ;;
+  pull)
+    split "$1"; d=$(digest_of "$1")
+    cp -R "$r/blobs/${d#sha256:}/." "$out/"
+    ;;
+  push)
+    split "$1"; shift
+    n=$(($(cat "$reg/counter" 2>/dev/null || echo 0) + 1))
+    echo "$n" >"$reg/counter"
+    d=$(printf 'sha256:%064d' "$n")
+    mkdir -p "$r/tags" "$r/blobs/${d#sha256:}"
+    for f in "$@"; do
+      f=${f%%:*}
+      if [ "$f" = . ]; then cp -R ./. "$r/blobs/${d#sha256:}/"; else cp "$f" "$r/blobs/${d#sha256:}/"; fi
+    done
+    echo "$d" >"$r/tags/$t"
+    if [ "$format" = "go-template={{.digest}}" ]; then printf '%s' "$d"; else echo "Pushed $d"; fi
+    if [ -f "$reg/hook-push" ]; then mv "$reg/hook-push" "$reg/hook-push.ran"; sh "$reg/hook-push.ran"; fi
+    ;;
+  tag)
+    split "$1"; d=$(digest_of "$1"); shift
+    for t in "$@"; do echo "$d" >"$r/tags/$t"; done
+    ;;
+  *) echo "stub oras: unsupported command $cmd" >&2; exit 2 ;;
+esac
