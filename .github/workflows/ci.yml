@@ -46,8 +46,9 @@ jobs:
           persist-credentials: false
       - name: Install PyYAML
         run: sudo apt-get update -q && sudo apt-get install -y -q python3-yaml
-      # Prose, AGENTS.md, YAML and the Kustomize example; kubectl is on the runner.
-      - run: hack/verify.sh prose agents yaml fixture
+      # Prose, AGENTS.md, YAML, the Kustomize example (kubectl is on the
+      # runner) and the architecture diagram and decision index.
+      - run: hack/verify.sh prose agents yaml fixture architecture
 
   commits:
     name: Commit messages
