@@ -71,10 +71,10 @@ func headerProblem(got component.Header, readErr error, want component.Header, r
 // the repository itself, or the repository followed by a tag or digest. A
 // repository whose name only starts the same way doesn't count.
 func usableSource(h component.Header, repository string) bool {
-	switch {
-	case h.Source == localSource:
+	switch h.Source {
+	case localSource:
 		return h.Digest == ""
-	case h.Source == "":
+	case "":
 		return true
 	}
 	rest, ok := strings.CutPrefix(h.Source, repository)
