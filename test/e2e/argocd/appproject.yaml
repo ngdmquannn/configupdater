@@ -1,0 +1,17 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: __PREFIX__
+  namespace: __ARGOCD_NS__
+  labels:
+    app.kubernetes.io/managed-by: configupdater-e2e
+spec:
+  # /** matches the nested run-N/gitops repositories; /* doesn't.
+  sourceRepos: ["oci://__REGISTRY__/__PREFIX__/**"]
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: __PREFIX__
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
