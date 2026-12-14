@@ -39,15 +39,17 @@ Each job gets only what it uses:
 - **Push** on `PUBLISH_REPO`: the OCI job only
 - **A project access token** with role Developer and scope `write_repository` on the GitOps repository: the GitLab merge request job only. The GitHub job uses `GITHUB_TOKEN` with `contents: write` and `pull-requests: write`.
 
-Render parses YAML a developer wrote, so the examples run it with no credential in its environment. They log in with the pull credential in a throwaway `DOCKER_CONFIG` and delete it after render. Only the publish step logs in with push access, using `--password-stdin`.
+Render parses YAML a developer wrote, so the examples run `render-newest.sh` under `env -i` with an allowlist. It gets `PATH`, `HOME`, `DOCKER_CONFIG`, `ORAS_FLAGS` and `TMPDIR`, and on GitLab the proxy and CA variables. Everything else is dropped, `CI_JOB_TOKEN` and the runner's tokens included. `DOCKER_CONFIG` is a throwaway directory that holds only the pull login, deleted after render. Only the publish step logs in with push access, using `--password-stdin`.
 
 ### GitLab settings
 
 The GitLab jobs rely on these project settings:
 
-- `PUBLISH_BRANCH` (`main` in the example) is a protected branch, and every credential is a protected, masked variable. `configupdater/*` branches stay unprotected for the merge request job.
-- `configupdater-dev` and `configupdater-prod` are protected environments. Scope each credential to the one environment whose job needs it. Then the OCI job never sees `GITOPS_PUSH_TOKEN` and the merge request job never sees `PUBLISH_PUSH_PASSWORD`.
+- `PUBLISH_BRANCH` (`main` in the example) is a protected branch, and every credential is a protected, masked variable, so only pipelines on that branch see them. It's also the merge request's target branch.
+- `configupdater/*` stays unprotected. The merge request job force-pushes `configupdater/<name>` with a Developer token, and a person merges the result into the protected branch.
+- `configupdater-dev` and `configupdater-prod` are protected environments, which need GitLab Premium or Ultimate. Scope each credential to the one environment whose job needs it. Then the OCI job never sees `GITOPS_PUSH_TOKEN` and the merge request job never sees `PUBLISH_PUSH_PASSWORD`.
 - In **Settings > CI/CD > Variables**, set **Minimum role to use pipeline variables** to **No one allowed**. It covers the triggers API too, so a trigger or schedule can't override `CONFIG_REPO`, `CONFIGUPDATER_URL` or any other variable.
+- Keep `PUBLISH_REPO` out of the GitOps project's own container registry, or make sure `CI_JOB_TOKEN` can't push there. Every job of the project holds that token.
 - A pipeline schedule on `PUBLISH_BRANCH`, every 15 minutes for example. A schedule or trigger token runs as the user who owns it. That user must be allowed to push or merge to `PUBLISH_BRANCH` and to deploy to the protected environment.
 
 To render as soon as an AppConfig is published, add the optional `trigger-render` job from [`gitlab-ci.yml`](../examples/ci/gitlab-ci.yml) to the application pipeline. It needs a pipeline trigger token of the GitOps project. It passes no variables, so the token can start the render jobs but can't change what they do.
@@ -56,7 +58,7 @@ To render as soon as an AppConfig is published, add the optional `trigger-render
 
 Each GitHub job uses a protected Environment, `configupdater-dev` or `configupdater-prod`, that allows only `main` to deploy. The Environment holds the registry credentials and variables. In a private repository, Environment secrets and branch policies need GitHub Pro, Team or Enterprise.
 
-For the pull request job, turn on **Allow GitHub Actions to create and approve pull requests** and leave `configupdater/*` unprotected. Protect `main` with required code owner review and required status checks. A pull request that `GITHUB_TOKEN` opens or updates starts no workflow. Its checks run only after someone closes and reopens it or pushes to it.
+For the pull request job, turn on **Allow GitHub Actions to create and approve pull requests**. Protect `main`, the target branch, with required code owner review and required status checks. Leave `configupdater/*` unprotected, because the job force-pushes `configupdater/<name>` with `GITHUB_TOKEN`. A pull request that `GITHUB_TOKEN` opens or updates starts no workflow. Its checks run only after someone closes and reopens it or pushes to it.
 
 The workflow runs on a push to `main`, every 15 minutes and on `workflow_dispatch`. To start it from the application workflow, add a step that runs:
 
@@ -154,7 +156,7 @@ These settings were checked against Argo CD 3.6.3 and Kubernetes 1.35 in the [e2
 
 ### Limit retries and alert on failed syncs
 
-A sync that fails keeps the revision it started with, and a newer `MOVING_TAG` doesn't take over until that operation ends. End it with `argocd app terminate-op shop-api-dev`. Set `syncPolicy.retry.limit`, as in the Application above, so a failed operation ends by itself. Then alert on sync failures in Argo CD: the CI job succeeded, so its log won't show them.
+A sync that fails keeps the revision it started with, and a newer `MOVING_TAG` doesn't take over until that operation ends. This was seen on Argo CD 3.6.3. End the running operation with `argocd app terminate-op shop-api-dev`. Set `syncPolicy.retry.limit`, as in the Application above, so a failed operation ends by itself. Then alert on sync failures in Argo CD: the CI job succeeded, so its log won't show them.
 
 ## Read the job log
 
@@ -240,9 +242,11 @@ The OCI flavor also gives up two goals of the proposal: Git no longer records wh
 [`hack/e2e/kind.sh`](../hack/e2e/kind.sh) runs both scripts against Argo CD on a local kind cluster with a plain-HTTP registry. It publishes `test/e2e/gitops` as an OCI artifact and syncs it with an Application like the one above. After each case, it checks the Deployment and its newest pod:
 
 - **`publish`** and **`update`**: v1, then v2, roll out, and the published tree has no `.git` and passes `render --check`
-- **`denied`**: a flag the policy denies makes `render-newest.sh` exit 1; no tag changes and the pods keep their arguments
+- **`denied`**: a flag the policy denies makes `render-newest.sh` exit 1 and leaves the checkout as it was; no tag changes, and after a hard refresh the pods keep their arguments
 - **`unchanged`**: a second run pushes nothing
 - **`ordering`**: seqs 9, 10 and a late 3 render 10, and a job that rendered 3 doesn't move `dev`
 - **`tie`**: two tags with seq 11 are rejected, and seq 12 rolls forward
+
+After cleanup, the run fails unless every object it created is gone and every other Application, AppProject and namespace name is as it was before setup.
 
 Run it from the repository root with `hack/e2e/kind.sh run`; [CONTRIBUTING](../CONTRIBUTING.md#running-the-e2e-test) lists what the cluster needs. The kind node has no `git`, so the e2e test runs `publish-oci.sh` with `PUBLISH_WITHOUT_GIT=1`. Git mode is covered by `test/ci-scripts/run.sh`, which `hack/verify.sh scripts` runs without a cluster. The merge request flavor has no end-to-end test yet.
