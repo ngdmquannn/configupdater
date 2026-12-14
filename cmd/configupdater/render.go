@@ -19,14 +19,15 @@ import (
 	"github.com/ngdmquannn/configupdater/internal/validate"
 )
 
-const renderUsage = `usage: configupdater render --config FILE --gitops DIR [--source REF --digest SHA] [--check] FILE
+const renderUsage = `usage: configupdater render --config FILE --gitops DIR [--source REF] [--digest SHA] [--check] FILE
 
 Renders FILE, an app-config.yaml, into <target>/app-config/ for every target
 of the ConfigUpdater in --config, inside the GitOps checkout --gitops. Nothing
 is written if any check fails. With --check, nothing is written either; out
 of date directories are listed and count as problems. --check without
 --source and --digest compares against the header already in the first
-target directory that has a usable one; give both flags or neither.
+target directory that has a usable one; with --check, give both flags or
+neither.
 Exit status: 0 written or unchanged, 1 problems found, 2 usage or I/O error.
 `
 
@@ -106,7 +107,9 @@ func renderCommand(args []string, stdout, stderr io.Writer) int {
 	if *check {
 		var reasons map[string]string
 		if !set["source"] {
-			h, reasons = headerFromTargets(*gitops, h, cu.Spec.Source.Repository, jobs)
+			if h, reasons, err = headerFromTargets(*gitops, h, cu.Spec.Source.Repository, jobs); err != nil {
+				return usageErrorFor(stderr, "render", "%v", err)
+			}
 		}
 		return checkJobs(stdout, stderr, *gitops, h, reasons, jobs)
 	}
@@ -119,7 +122,7 @@ func renderCommand(args []string, stdout, stderr io.Writer) int {
 		if changed {
 			state = "written"
 		}
-		fmt.Fprintf(stdout, "%s/%s: %s\n", j.dir, manifest.ComponentDir, state)
+		printState(stdout, j.dir, state)
 	}
 	return exitOK
 }
@@ -131,7 +134,7 @@ func checkJobs(stdout, stderr io.Writer, gitops string, h component.Header, reas
 	code := exitOK
 	for _, j := range jobs {
 		if reason, ok := reasons[j.dir]; ok {
-			fmt.Fprintf(stdout, "%s/%s: out of date (%s)\n", j.dir, manifest.ComponentDir, reason)
+			printState(stdout, j.dir, "out of date ("+reason+")")
 			code = exitViolations
 			continue
 		}
@@ -140,7 +143,7 @@ func checkJobs(stdout, stderr io.Writer, gitops string, h component.Header, reas
 			return usageErrorFor(stderr, "render", "%s: %v", j.dir, err)
 		}
 		if !ok {
-			fmt.Fprintf(stdout, "%s/%s: out of date\n", j.dir, manifest.ComponentDir)
+			printState(stdout, j.dir, "out of date")
 			code = exitViolations
 		}
 	}

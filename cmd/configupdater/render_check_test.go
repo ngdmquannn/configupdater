@@ -1,10 +1,15 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ngdmquannn/configupdater/internal/component"
 )
 
 const (
@@ -64,7 +69,7 @@ func addShard(t *testing.T, gitops, name string) {
 	}
 }
 
-func TestRenderCheckIgnoresSourceWhenOmitted(t *testing.T) {
+func TestRenderCheckReadsHeaderWhenFlagsOmitted(t *testing.T) {
 	if code, out := checkNoFlags(t, exampleGitops); code != exitOK {
 		t.Fatalf("exit %d, output %q; want the committed example to pass", code, out)
 	}
@@ -103,7 +108,7 @@ func TestRenderCheckMixedHeaders(t *testing.T) {
 	addShard(t, gitops, "shard-2")
 	editHeader(t, gitops, "shard-2", exampleDigest, "sha256:"+strings.Repeat("1", 64))
 	code, out := checkNoFlags(t, gitops)
-	if code != exitViolations || !strings.Contains(out, "shard-2/app-config: out of date") {
+	if code != exitViolations || !strings.Contains(out, "shard-2/app-config: out of date (header differs from shard-1)\n") {
 		t.Fatalf("exit %d, output %q; want shard-2 out of date", code, out)
 	}
 	if strings.Contains(out, "shard-1/app-config") {
@@ -186,8 +191,8 @@ func TestRenderCheckRejectsForeignSource(t *testing.T) {
 			if code != exitViolations || !strings.Contains(out, "shard-1/app-config: out of date (header names another source)\n") {
 				t.Fatalf("exit %d, output %q; want the foreign source rejected", code, out)
 			}
-			if strings.Contains(out, source) {
-				t.Errorf("output %q repeats the header's source", out)
+			if strings.Contains(out, source) || strings.Contains(out, exampleDigest) {
+				t.Errorf("output %q repeats a header value", out)
 			}
 		})
 	}
@@ -207,6 +212,113 @@ func TestRenderCheckRejectsMalformedDigest(t *testing.T) {
 			if code != exitViolations || !strings.Contains(out, "shard-1/app-config: out of date (header has a malformed digest)\n") {
 				t.Fatalf("exit %d, output %q; want the digest rejected", code, out)
 			}
+			if strings.Contains(out, digest) || strings.Contains(out, exampleSource) {
+				t.Errorf("output %q repeats a header value", out)
+			}
 		})
+	}
+}
+
+func TestRenderCheckAcceptsSources(t *testing.T) {
+	// Each case covers one way fromRepository accepts a source.
+	for name, header := range map[string][2]string{
+		"bare repository": {"registry.example.com/game/arena-config", exampleDigest},
+		"tag":             {exampleSource, exampleDigest},
+		"digest":          {"registry.example.com/game/arena-config@" + exampleDigest, exampleDigest},
+		"local":           {"local", ""},
+		"empty":           {"", exampleDigest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gitops := copyExample(t)
+			if header != [2]string{exampleSource, exampleDigest} {
+				editHeader(t, gitops, "shard-1", "# source: "+exampleSource+"\n# digest: "+exampleDigest+"\n",
+					"# source: "+header[0]+"\n# digest: "+header[1]+"\n")
+			}
+			if code, out := checkNoFlags(t, gitops); code != exitOK {
+				t.Fatalf("exit %d, output %q; want source %q accepted", code, out, header[0])
+			}
+		})
+	}
+}
+
+func TestRenderCheckRejectsLocalWithDigest(t *testing.T) {
+	gitops := copyExample(t)
+	editHeader(t, gitops, "shard-1", "# source: "+exampleSource, "# source: local")
+	code, out := checkNoFlags(t, gitops)
+	if code != exitViolations || !strings.Contains(out, "shard-1/app-config: out of date (header names another source)\n") {
+		t.Fatalf("exit %d, output %q; want local with a digest rejected", code, out)
+	}
+}
+
+func TestRenderCheckUnreadableHeaderIsAnError(t *testing.T) {
+	// render reads the whole checkout before --check reads any header, so
+	// an unreadable file stops it there with an I/O error.
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs file permissions that apply to the test user")
+	}
+	gitops := copyExample(t)
+	k := filepath.Join(gitops, "shard-1", "app-config", "kustomization.yaml")
+	if err := os.Chmod(k, 0); err != nil {
+		t.Fatal(err)
+	}
+	code, out := checkNoFlags(t, gitops)
+	if code != exitUsage || !strings.Contains(out, "permission denied") {
+		t.Fatalf("exit %d, output %q; want an I/O error", code, out)
+	}
+}
+
+func TestRenderCheckReportsDriftWithoutFlags(t *testing.T) {
+	gitops := copyExample(t)
+	patch := filepath.Join(gitops, "shard-1", "app-config", "shard-1.server.patch.yaml")
+	data, err := os.ReadFile(patch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(patch, []byte(strings.Replace(string(data), "ARENA_ENV=dev", "ARENA_ENV=prod", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out := checkNoFlags(t, gitops)
+	if code != exitViolations || !strings.Contains(out, "shard-1/app-config: out of date\n") {
+		t.Fatalf("exit %d, output %q; want the drift reported", code, out)
+	}
+}
+
+func TestPrintStateQuotesUnprintableDirectoryNames(t *testing.T) {
+	// Kustomize refuses such names when it builds a target, so render
+	// stops before it prints a state line for one; this covers the line
+	// printState would print anyway.
+	var out strings.Builder
+	printState(&out, "shard-1", "written")
+	printState(&out, "a\nb", "out of date (no header)")
+	want := "shard-1/app-config: written\n\"a\\nb/app-config\": out of date (no header)\n"
+	if out.String() != want {
+		t.Errorf("printState wrote %q, want %q", out.String(), want)
+	}
+}
+
+func TestHeaderProblemOtherErrorIsAnError(t *testing.T) {
+	// ReadHeader wraps its errors in ErrNoHeader or ErrMalformedHeader;
+	// anything else is an I/O error, not a reason to print.
+	want := component.Header{ConfigUpdater: "configupdater-system/arena-dev", Environment: "dev"}
+	reason, err := headerProblem(component.Header{}, errors.New("read failed"), want, "registry.example.com/game/arena-config")
+	if err == nil || reason != "" {
+		t.Errorf("headerProblem = %q, %v; want an error", reason, err)
+	}
+	reason, err = headerProblem(component.Header{}, fmt.Errorf("x: %w", component.ErrMalformedHeader), want, "registry.example.com/game/arena-config")
+	if err != nil || reason != "malformed header" {
+		t.Errorf("headerProblem = %q, %v; want malformed header", reason, err)
+	}
+}
+
+func TestDisplayPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"shard-1/app-config":   "shard-1/app-config",
+		"shard 1/app-config":   "shard 1/app-config",
+		"a\nb/app-config":      `"a\nb/app-config"`,
+		"caf\u00e9/app-config": "\"caf\u00e9/app-config\"",
+	} {
+		if got := displayPath(in); got != want {
+			t.Errorf("displayPath(%q) = %s, want %s", in, got, want)
+		}
 	}
 }
