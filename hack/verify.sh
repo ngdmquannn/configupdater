@@ -68,12 +68,15 @@ EOF
 
 check_fixture() {
   echo "Kustomize fixture"
-  local fixture=examples/sharded-server/gitops/shard-1 build=""
+  local fixture build=""
   if command -v kustomize >/dev/null; then build="kustomize build"
   elif command -v kubectl >/dev/null; then build="kubectl kustomize"; fi
-  if [ -z "$build" ]; then warn "kubectl or kustomize not installed"
-  elif $build "$fixture" >/dev/null; then pass "$fixture builds"
-  else bad "$fixture does not build"; fi
+  if [ -z "$build" ]; then warn "kubectl or kustomize not installed"; return; fi
+  # test/e2e/gitops/dev is the tree the kind e2e pushes to Argo CD.
+  for fixture in examples/sharded-server/gitops/shard-1 test/e2e/gitops/dev; do
+    if $build "$fixture" >/dev/null; then pass "$fixture builds"
+    else bad "$fixture does not build"; fi
+  done
 }
 
 check_diagrams() {

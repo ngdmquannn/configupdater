@@ -1,0 +1,5 @@
+# Replaced by configupdater render. Git drops empty directories, and a
+# Component with no fields doesn't build, so this one lists no patches.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches: []

@@ -1,0 +1,34 @@
+# The ConfigUpdater the e2e render job reads. It lives in the GitOps tree,
+# outside every overlay. hack/e2e/kind.sh replaces __CONFIG_REPO__ with the
+# app-config repository of the run before it pushes the tree.
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: ConfigUpdater
+metadata:
+  name: configupdater-e2e
+  namespace: configupdater-e2e
+spec:
+  source:
+    repository: __CONFIG_REPO__
+    tagPattern: '^dev-(?P<seq>[0-9]{1,18})-(?P<rev>[0-9a-f]{7,40})$'
+  environment: dev
+  writeBack:
+    repository: https://git.example.com/e2e/configupdater-e2e-gitops.git
+    branch: dev
+    mode: Direct
+    credentials:
+      secretRef:
+        name: configupdater-e2e-gitops-write
+  policy:
+    allowFlags: ["e2e-*"]
+    denyFlags: ["e2e-secret-*"]
+  targets:
+    - path: dev
+      workloads:
+        - kind: Deployment
+          name: configupdater-e2e
+          container: app
+          render:
+            argTemplate: ["--{name}={value}"]
+          # The pause image declares no flag schema.
+          schemaCheck: "Off"
+  interval: 5m
