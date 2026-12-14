@@ -4,33 +4,42 @@ This page is the handoff point between work sessions. Update it in the same comm
 
 ## Current phase
 
-Building v0.1.0. `configupdater lint` and `configupdater render` are on `develop`: render writes the app-config Component offline, so the flow works on a laptop. CI runs tests, golangci-lint, gosec, govulncheck and gitleaks, and a release workflow (goreleaser, SHA-256 checksums, cosign signatures) is ready for the first `vX.Y.Z` tag on `release`.
+[v0.1.0](https://github.com/ngdmquannn/configupdater/milestone/2) is render in CI, with no controller. A CI job runs `lint` and `render`, then publishes the GitOps tree as an OCI artifact or a merge request. Argo CD syncs the result. [Decision 0002](decisions/0002-render-in-ci.md) explains the trade-offs. The work is on `develop`; `main` still holds only the initial commit.
+
+## Done for v0.1.0
+
+These have merged into `develop`:
+
+- **Lint**: `configupdater lint` checks an `app-config.yaml` in the application pipeline ([lint.md](lint.md)).
+- **Render**: `configupdater render` writes the `app-config/` Component into a GitOps checkout ([render.md](render.md)).
+- **Render check**: `render --check` reads the header of the existing Component, so it runs without `--source` and `--digest`.
+- **CI scripts**: `examples/ci/render-newest.sh` picks the newest AppConfig by `seq`, and `examples/ci/publish-oci.sh` publishes the tree. Its default git mode publishes only from the tip of the GitOps branch.
+- **Example CI jobs**: `examples/ci/gitlab-render.yml` and `examples/ci/github-render.yml` run both scripts.
+- **End-to-end test**: `hack/e2e/kind.sh` passes all six cases (`publish`, `update`, `denied`, `unchanged`, `ordering`, `tie`) against Argo CD 3.6.3 on Kubernetes 1.35. It covers the OCI target only.
+- **Decision 0002**: [ship render in CI before the controller](decisions/0002-render-in-ci.md).
+- **Architecture page**: [architecture.md](architecture.md), which `hack/verify.sh architecture` keeps in step with the packages.
+- **CI and security scanning**: tests, golangci-lint, CodeQL, govulncheck, dependency review, gitleaks and Scorecard. The release workflow builds archives with SBOMs, SHA-256 checksums and a cosign signature.
+
+The page on setting up the CI job, `docs/ci.md`, is in review in [#24](https://github.com/ngdmquannn/configupdater/pull/24).
 
 ## Next
 
-1. Close issue #9, the gaps a first real adopter hit: Jobs and CronJobs, `configKey`, configuration no target selects, and flag value checks.
-2. Milestone 3, the end-to-end demo: the registry client, the controller with `Direct` write-back, and a script that runs it on kind with a local registry, Gitea and Argo CD.
-3. Merge `develop` into `main` through a pull request once the demo works.
+1. Merge [#24](https://github.com/ngdmquannn/configupdater/pull/24).
+2. Open a pull request from `develop` to `main` for the maintainer to approve.
+3. Release v0.1.0 when the maintainer asks: merge `main` into `release`, tag `v0.1.0`, and check the signed checksums.
+4. Ship [v0.1.x](https://github.com/ngdmquannn/configupdater/milestone/3) patches to `render`:
+   - [#9](https://github.com/ngdmquannn/configupdater/issues/9): Jobs and CronJobs, `configKey` (decision 0003) and a typed flag schema (decision 0004)
+   - [#5](https://github.com/ngdmquannn/configupdater/issues/5): a schema check on rendered manifests
+5. Build the controller in [v0.2.0](https://github.com/ngdmquannn/configupdater/milestone/1): the registry client, `Direct` write-back, the container image, `install.yaml` and install docs. It replaces the CI scripts.
 
-Later milestones, in order, each with its docs:
-
-- packaging (image, Helm chart, `install.yaml`) and v0.1.0, with an install guide covering guardrails, credentials and RBAC
-- GitLab merge requests, with integration guides for Argo CD, Flux, GitLab CI and GitHub Actions
-- a public `configupdater-examples` repository with an application and a GitOps repository wired together
-- end-to-end tests
+After that, [v0.3.0](https://github.com/ngdmquannn/configupdater/milestone/4) adds merge requests from the controller, the Helm chart and integration docs. [Later](https://github.com/ngdmquannn/configupdater/milestone/5) holds what bigger adopters need: configuration files mounted into the pod ([#3](https://github.com/ngdmquannn/configupdater/issues/3)) and structural changes such as a new shard ([#4](https://github.com/ngdmquannn/configupdater/issues/4)).
 
 ## Open questions
 
 These came out of review and still need a decision or an edit:
 
-- Merge request state: the no-reopen rule and `status.pullRequest.url` need to read merge requests, which a `write_repository` token can't do. Require `read_api`, or drop the rule.
-- The shape of credential Secrets (registry and Git) isn't specified.
-- Which `pullRequest.provider` applies when `protectedBranches` forces `PullRequest` on a ConfigUpdater that says `Direct`.
-
-## Gaps for v0.2.0
-
-An adopter running a sharded stateful service needs more than `v1alpha1` covers. Each gap has an issue in the [v0.2.0 milestone](https://github.com/ngdmquannn/configupdater/milestone/1):
-
-- [#3](https://github.com/ngdmquannn/configupdater/issues/3): configuration files mounted into the pod
-- [#4](https://github.com/ngdmquannn/configupdater/issues/4): structural changes such as a new shard or unit
-- [#5](https://github.com/ngdmquannn/configupdater/issues/5): a schema check on rendered manifests, which can ship before the controller
+- Merge request state: the no-reopen rule and `status.pullRequest.url` need to read merge requests, which a `write_repository` token can't do. Require `read_api`, or drop the rule. Needed for v0.3.0.
+- The shape of credential Secrets (registry and Git) isn't specified. Needed for v0.2.0.
+- Which `pullRequest.provider` applies when `protectedBranches` forces `PullRequest` on a ConfigUpdater that says `Direct`. Needed for v0.3.0.
+- The kind end-to-end test runs only against a local cluster. Running it in GitHub Actions needs a new action, which counts as a new dependency.
+- The merge request flavor of the CI job has no end-to-end test; that needs Gitea or GitLab in the cluster, so it fits with v0.3.0.
