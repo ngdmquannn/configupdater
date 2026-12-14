@@ -9,13 +9,18 @@
 # CONFIG_REGISTRY_USER/_PASSWORD  push access to CONFIG_REPO only
 # IMAGE_REGISTRY_USER/_PASSWORD   push access to IMAGE, to attach the flag schema
 #
+# Optional, for trigger-render (see gitlab-render.yml):
+# RENDER_TRIGGER_TOKEN      pipeline trigger token of the GitOps project
+# GITOPS_PROJECT_ID         numeric ID of the GitOps project
+# GITOPS_BRANCH             branch its render jobs run on (main)
+#
 # Mark all credentials protected and masked, so only protected branches can
 # publish.
 
 variables:
   # Pin images by digest: these jobs see registry credentials.
   ORAS_IMAGE: ghcr.io/oras-project/oras:v1.3.0@sha256:6ce045ce069a89934d6666b8b49f9c4c0145201bd6de6dbe2aee267814c55468
-  ALPINE_IMAGE: alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+  ALPINE_IMAGE: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
   APPCONFIG_TYPE: application/vnd.ngdmquannn.configupdater.appconfig.v1+yaml
   FLAGSCHEMA_TYPE: application/vnd.ngdmquannn.configupdater.flagschema.v1+json
 
@@ -102,3 +107,20 @@ publish-app-config:
     - oras push "$CONFIG_REPO:${ENV_PREFIX}-${CI_PIPELINE_IID}-${CI_COMMIT_SHORT_SHA}"
         --artifact-type "$APPCONFIG_TYPE"
         "app-config.yaml:$APPCONFIG_TYPE"
+
+# Optional: start the GitOps pipeline now instead of at its next schedule.
+# It passes no variables, and the GitOps project accepts none, so the token
+# can start the render jobs there but can't change what they do.
+trigger-render:
+  stage: publish
+  image: $ALPINE_IMAGE
+  needs: [publish-app-config]
+  rules:
+    - if: $CI_COMMIT_REF_PROTECTED == "true" && $RENDER_TRIGGER_TOKEN
+      changes: [app-config.yaml]
+  script:
+    - apk add --no-cache curl
+    # Read the token from a file, so it stays out of the argument list.
+    - printf '%s' "$RENDER_TRIGGER_TOKEN" > /tmp/trigger-token
+    - curl -fsS -o /dev/null -F "token=</tmp/trigger-token" --form-string "ref=$GITOPS_BRANCH"
+        "$CI_API_V4_URL/projects/$GITOPS_PROJECT_ID/trigger/pipeline"

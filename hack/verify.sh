@@ -5,8 +5,8 @@
 #   hack/verify.sh               # everything
 #   hack/verify.sh prose agents  # part of what the CI workflow runs
 #
-# Checks: go, lint, secrets, yaml, fixture, scripts, diagrams, architecture,
-# prose, agents, private-terms.
+# Checks: go, lint, secrets, yaml, actions, fixture, scripts, diagrams,
+# architecture, prose, agents, private-terms.
 #
 # A check whose tool is missing is skipped with a warning (Go, golangci-lint,
 # gitleaks, PyYAML, kubectl or kustomize, shellcheck, d2). The private-terms check reads a local, never-committed list
@@ -66,6 +66,21 @@ EOF
   then pass "all YAML files parse"; else bad "YAML parse error"; fi
 }
 
+check_actions() {
+  echo "Example actions"
+  # Dependabot updates .github/workflows only, so every action an example
+  # workflow uses must be pinned to a SHA one of those workflows pins.
+  if ! python3 -I -c 'import yaml' 2>/dev/null; then
+    if [ -n "${CI-}" ]; then bad "PyYAML not installed (required in CI)"
+    else warn "PyYAML not installed"; fi
+    return
+  fi
+  if python3 -I hack/check-actions.py .; then pass "examples/ci pins the action SHAs .github/workflows pins"
+  else bad "examples/ci uses an action .github/workflows doesn't pin (hack/check-actions.py)"; fi
+  if test/check-actions/run.sh; then pass "hack/check-actions.py passes test/check-actions"
+  else bad "test/check-actions/run.sh failed"; fi
+}
+
 check_fixture() {
   echo "Kustomize fixture"
   local fixture build=""
@@ -81,7 +96,7 @@ check_fixture() {
 
 check_scripts() {
   echo "Shell scripts"
-  local scripts=(examples/ci/*.sh hack/e2e/kind.sh test/ci-scripts/run.sh test/ci-scripts/oras)
+  local scripts=(examples/ci/*.sh hack/e2e/kind.sh test/ci-scripts/run.sh test/ci-scripts/oras test/check-actions/run.sh)
   # CI must run shellcheck; only a local run may skip it.
   if ! command -v shellcheck >/dev/null; then
     if [ -n "${CI-}" ]; then bad "shellcheck not installed (required in CI)"
@@ -185,13 +200,14 @@ check_private_terms() {
 }
 
 checks=("$@")
-[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml fixture scripts diagrams architecture prose agents private-terms)
+[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml actions fixture scripts diagrams architecture prose agents private-terms)
 for check in "${checks[@]}"; do
   case $check in
     go) check_go ;;
     lint) check_lint ;;
     secrets) check_secrets ;;
     yaml) check_yaml ;;
+    actions) check_actions ;;
     fixture) check_fixture ;;
     scripts) check_scripts ;;
     diagrams) check_diagrams ;;
