@@ -19,18 +19,16 @@ These have merged into `develop`:
 - **Decision 0002**: [ship render in CI before the controller](decisions/0002-render-in-ci.md).
 - **Architecture page**: [architecture.md](architecture.md), which `hack/verify.sh architecture` keeps in step with the packages.
 - **CI and security scanning**: tests, golangci-lint, CodeQL, govulncheck, dependency review, gitleaks and Scorecard. The release workflow builds archives with SBOMs, SHA-256 checksums and a cosign signature.
-
-The page on setting up the CI job, `docs/ci.md`, is in review in [#24](https://github.com/ngdmquannn/configupdater/pull/24).
+- **CI guide**: [ci.md](ci.md) sets up the render job, points Argo CD at the artifact and reads the job log.
 
 ## Next
 
-1. Merge [#24](https://github.com/ngdmquannn/configupdater/pull/24).
-2. Open a pull request from `develop` to `main` for the maintainer to approve.
-3. Release v0.1.0 when the maintainer asks: merge `main` into `release`, tag `v0.1.0`, and check the signed checksums.
-4. Ship [v0.1.x](https://github.com/ngdmquannn/configupdater/milestone/3) patches to `render`:
-   - [#9](https://github.com/ngdmquannn/configupdater/issues/9): Jobs and CronJobs, `configKey` (decision 0003) and a typed flag schema (decision 0004)
+1. Get [#1](https://github.com/ngdmquannn/configupdater/pull/1), which merges `develop` into `main`, approved by the maintainer, then close [#16](https://github.com/ngdmquannn/configupdater/issues/16).
+2. Release v0.1.0 when the maintainer asks: merge `main` into `release`, tag `v0.1.0`, and check the signed checksums.
+3. Ship [v0.1.x](https://github.com/ngdmquannn/configupdater/milestone/3) patches to `render`:
+   - [#9](https://github.com/ngdmquannn/configupdater/issues/9): Jobs and CronJobs, `configKey` and a typed flag schema, each needing a decision record
    - [#5](https://github.com/ngdmquannn/configupdater/issues/5): a schema check on rendered manifests
-5. Build the controller in [v0.2.0](https://github.com/ngdmquannn/configupdater/milestone/1): the registry client, `Direct` write-back, the container image, `install.yaml` and install docs. It replaces the CI scripts.
+4. Build the controller in [v0.2.0](https://github.com/ngdmquannn/configupdater/milestone/1): the registry client, `Direct` write-back, the container image, `install.yaml` and install docs. It replaces the CI scripts.
 
 After that, [v0.3.0](https://github.com/ngdmquannn/configupdater/milestone/4) adds merge requests from the controller, the Helm chart and integration docs. [Later](https://github.com/ngdmquannn/configupdater/milestone/5) holds what bigger adopters need: configuration files mounted into the pod ([#3](https://github.com/ngdmquannn/configupdater/issues/3)) and structural changes such as a new shard ([#4](https://github.com/ngdmquannn/configupdater/issues/4)).
 
