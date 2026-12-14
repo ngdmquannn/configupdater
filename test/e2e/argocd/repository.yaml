@@ -1,15 +1,15 @@
-# repo-creds matches every repository under the URL prefix, one per run.
-# A repository Secret would need the exact repoURL.
+# A repository Secret matches the Application's repoURL exactly, so it
+# covers this run's gitops repository and nothing else.
 apiVersion: v1
 kind: Secret
 metadata:
   name: __PREFIX__-repo
   namespace: __ARGOCD_NS__
   labels:
-    argocd.argoproj.io/secret-type: repo-creds
+    argocd.argoproj.io/secret-type: repository
     app.kubernetes.io/managed-by: configupdater-e2e
 stringData:
   type: oci
-  url: oci://__REGISTRY__/__PREFIX__
+  url: oci://__REPO__/gitops
   # The kind registry serves plain HTTP.
   insecureOCIForceHttp: "true"

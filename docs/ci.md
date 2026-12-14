@@ -166,7 +166,7 @@ After `publish-oci.sh` moves the tag, the e2e test asks Argo CD to read it again
 kubectl -n argocd annotate application shop-api-dev argocd.argoproj.io/refresh=hard --overwrite
 ```
 
-The [e2e test](#how-its-tested) checks the Application, the `repo-creds` Secret and a `/**` AppProject against the versions listed in [Running the e2e test](../CONTRIBUTING.md#running-the-e2e-test).
+The [e2e test](#how-its-tested) checks this setup against the versions listed in [Running the e2e test](../CONTRIBUTING.md#running-the-e2e-test): the Application, a `repository` Secret and an AppProject that allow only the deploy repository. It also checks that the AppProject refuses an Application for the configuration repository.
 
 ### Limit retries and alert on failed syncs
 

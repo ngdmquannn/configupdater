@@ -6,8 +6,9 @@ metadata:
   labels:
     app.kubernetes.io/managed-by: configupdater-e2e
 spec:
-  # /** matches the nested run-N/gitops repositories; /* doesn't.
-  sourceRepos: ["oci://__REGISTRY__/__PREFIX__/**"]
+  # Only this run's gitops repository: a prefix would also permit the
+  # app-config repository next to it. The script recreates it every run.
+  sourceRepos: ["oci://__REPO__/gitops"]
   destinations:
     - server: https://kubernetes.default.svc
       namespace: __PREFIX__
