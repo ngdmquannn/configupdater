@@ -56,7 +56,7 @@ Work moves through these roles. One person or agent can hold several, but a revi
 3. **Verify**: `hack/verify.sh` and the tests pass.
 4. **Review**: a fresh reviewer checks the change against the proposal and the decisions above. Changes to validation, policy, credentials, CI or merge request handling also get a security review. Prose gets a writing review.
 5. **Record**: if a decision changed, add a record in docs/decisions/ and update the proposal in the same commit. Update docs/status.md.
-6. **Merge**: through a pull request, after CI passes and the maintainer approves.
+6. **Merge**: through a pull request into `develop`, once the reviews pass and CI is green. [Merging, pushing and asking first](#merging-pushing-and-asking-first) says who merges.
 
 ## Branches and releases
 
@@ -64,10 +64,12 @@ Work moves through these roles. One person or agent can hold several, but a revi
 - `main` only changes through a pull request from `develop`. Nobody pushes to it directly.
 - A release merges `main` into `release`, and the release commit on `release` gets a `vX.Y.Z` tag.
 
-## Ask first, never
+## Merging, pushing and asking first
 
-- Ask first: merging any pull request, anything that changes `main` or `release`, tagging or publishing a release, changing CI permissions, adding a dependency. Pushing feature branches or `develop` and opening pull requests need no approval
-- Never: push to `main`, rewrite history that has been pushed, commit secrets or anything from `drafts/`, add AI attribution trailers
+- **Merge**: an agent the maintainer runs, never the change's author, merges a pull request into `develop` once its reviews pass and CI is green
+- **Push**: agents commit in their own branch or worktree and don't push; feature branches are pushed, and pull requests opened, from the maintainer's session
+- **Ask first**: any change to `main` or `release`, tagging or publishing a release, changing CI permissions, adding a dependency
+- **Never**: push to `main`, rewrite history that has been pushed, commit secrets or anything from `drafts/`, add AI attribution trailers
 
 ## Writing
 
