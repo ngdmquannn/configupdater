@@ -5,8 +5,8 @@
 #   hack/verify.sh               # everything
 #   hack/verify.sh prose agents  # part of what the CI workflow runs
 #
-# Checks: go, lint, secrets, yaml, fixture, scripts, diagrams, architecture,
-# prose, agents, private-terms.
+# Checks: go, lint, secrets, yaml, actions, fixture, scripts, diagrams,
+# architecture, prose, agents, private-terms.
 #
 # A check whose tool is missing is skipped with a warning (Go, golangci-lint,
 # gitleaks, PyYAML, kubectl or kustomize, shellcheck, d2). The private-terms check reads a local, never-committed list
@@ -64,6 +64,21 @@ for f in out.decode().split("\0"):
         list(yaml.safe_load_all(open(f)))
 EOF
   then pass "all YAML files parse"; else bad "YAML parse error"; fi
+}
+
+check_actions() {
+  echo "Example actions"
+  # Dependabot updates .github/workflows only, so every action an example
+  # workflow uses must be pinned to a SHA one of those workflows pins.
+  local pinned ref mismatch=0
+  pinned=$(grep -hoE '^[^#]*uses: *[^ ]+' .github/workflows/*.yml | sed -E 's/.*uses: *//' | grep -E '@[0-9a-f]{40}$' | sort -u)
+  while read -r ref; do
+    [ -n "$ref" ] || continue
+    grep -qxF -- "$ref" <<<"$pinned" && continue
+    bad "examples/ci uses $ref; .github/workflows pins $(grep -F -- "${ref%@*}@" <<<"$pinned" | tr '\n' ' ' | sed 's/ $//' | grep . || echo nothing for it)"
+    mismatch=1
+  done < <(grep -hoE '^[^#]*uses: *[^ ]+' examples/ci/*.yml | sed -E 's/.*uses: *//' | sort -u)
+  [ "$mismatch" = 0 ] && pass "examples/ci pins the action SHAs .github/workflows pins"
 }
 
 check_fixture() {
@@ -185,13 +200,14 @@ check_private_terms() {
 }
 
 checks=("$@")
-[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml fixture scripts diagrams architecture prose agents private-terms)
+[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml actions fixture scripts diagrams architecture prose agents private-terms)
 for check in "${checks[@]}"; do
   case $check in
     go) check_go ;;
     lint) check_lint ;;
     secrets) check_secrets ;;
     yaml) check_yaml ;;
+    actions) check_actions ;;
     fixture) check_fixture ;;
     scripts) check_scripts ;;
     diagrams) check_diagrams ;;
