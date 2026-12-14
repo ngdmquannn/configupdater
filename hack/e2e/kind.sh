@@ -22,8 +22,12 @@
 #   E2E_KEEP       1 leaves everything in place for debugging (0)
 #   E2E_CASES      cases to run after setup, without the case_ prefix (all)
 #
-# A case is a function named case_<name> in the Cases section. It runs after
-# setup, can use the helpers below, and fails the run by calling fail.
+# A case is a function named case_<name> in the Cases section, listed in
+# all_cases. It can use the helpers below and fails the run by calling fail.
+# Cases run in the order E2E_CASES lists them (all_cases by default), each
+# from the state the one before left, so all_cases is in dependency order.
+# A case that leaves Argo CD unable to sync goes last and says so. Cases share
+# one shell: name a case's variables after it (publish_tag in case_publish).
 # shellcheck disable=SC2016 # the sh -c scripts expand their own arguments
 set -eu
 
@@ -37,7 +41,7 @@ set -eu
 : "${E2E_TIMEOUT:=300}"
 : "${E2E_KEEP:=0}"
 
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 label=configupdater-e2e                  # value of the managed-by label
 repo=$E2E_REGISTRY/$E2E_PREFIX/run-$E2E_RUN
 node_dir=/var/tmp/$E2E_PREFIX            # /tmp in the node is noexec
@@ -69,16 +73,23 @@ conditions() {
 }
 
 # wait_synced DIGEST waits until Argo CD has synced DIGEST and the app is
-# Healthy. Health alone says Healthy before anything deploys.
+# Healthy. Health alone says Healthy before anything deploys. A failed read
+# is retried until the deadline; a failed sync or Degraded health stops it.
 wait_synced() {
   want="Synced $1 Succeeded Healthy" last="" deadline=$(($(date +%s) + E2E_TIMEOUT))
-  while got=$(app_state) && [ "$got" != "$want" ]; do
-    [ "$got" = "$last" ] || case $got in *[!' ']*) log "Argo CD: $got" ;; *) log "Argo CD: no status yet" ;; esac
+  while :; do
+    got=$(app_state) || got="could not read the Application"
+    [ "$got" != "$want" ] || break
+    if [ "$got" != "$last" ]; then
+      case $got in *[!' ']*) log "Argo CD: $got" ;; *) log "Argo CD: no status yet" ;; esac
+    fi
     last=$got
+    case " $got " in *" Failed "* | *" Error "* | *" Degraded "*)
+      conditions "$app" "$E2E_PREFIX"; fail "Argo CD reports $got" ;;
+    esac
     [ "$(date +%s)" -lt "$deadline" ] || { conditions "$app" "$E2E_PREFIX"; fail "no '$want' after ${E2E_TIMEOUT}s"; }
     sleep 2
   done
-  [ "$got" = "$want" ] || fail "could not read the Application status"
   log "Argo CD: $got"
 }
 
@@ -92,17 +103,17 @@ state() {
 objects="$app:$E2E_PREFIX namespaces:$E2E_PREFIX $project:$E2E_PREFIX secrets:$E2E_PREFIX-repo"
 
 # snapshot prints the count and hash of every Application, AppProject and
-# namespace name outside the prefix, so cleanup can prove it left them alone
-# without the names leaving the node.
+# namespace name except the three this run owns, so cleanup can prove it left
+# the others alone without the names leaving the node.
 snapshot() {
   in_node sh -c 'set -eu; d=$(mktemp -d); trap "rm -rf $d" EXIT; : >"$d/all"
     for r in applications.argoproj.io appprojects.argoproj.io namespaces; do
-      kubectl --kubeconfig /etc/kubernetes/admin.conf get "$r" -A --no-headers \
-        -o custom-columns=N:.metadata.name,NS:.metadata.namespace >"$d/out"
+      kubectl --kubeconfig /etc/kubernetes/admin.conf get "$r" -A \
+        -o "jsonpath={range .items[*]}{.metadata.name} {.metadata.namespace}{\"\\n\"}{end}" >"$d/out"
       sed "s|^|$r |" "$d/out" >>"$d/all"
     done
-    { grep -Ev "^[^ ]+ $1" "$d/all" || true; } | sort >"$d/kept"
-    echo "$(wc -l <"$d/kept") $(sha256sum <"$d/kept" | cut -d" " -f1)"' sh "$E2E_PREFIX"
+    { grep -Ev "^(applications|appprojects)\.argoproj\.io $1 $2\$|^namespaces $1 \$" "$d/all" || true; } | sort >"$d/kept"
+    echo "$(wc -l <"$d/kept") $(sha256sum <"$d/kept" | cut -d" " -f1)"' sh "$E2E_PREFIX" "$E2E_ARGOCD_NS"
 }
 
 check_settings() {
@@ -114,12 +125,12 @@ check_settings() {
   matches '[0-9]{1,20}' "$E2E_RUN" || fail "E2E_RUN must be digits"
   matches '[A-Za-z0-9][A-Za-z0-9./:@_-]*' "$E2E_IMAGE" || fail "E2E_IMAGE is not an image reference"
   matches "$dns" "$E2E_APP_PATH" || fail "E2E_APP_PATH must be one directory name"
-  matches '[0-9]{1,5}' "$E2E_TIMEOUT" || fail "E2E_TIMEOUT must be seconds"
+  matches '[1-9][0-9]{0,4}' "$E2E_TIMEOUT" || fail "E2E_TIMEOUT must be seconds, without a leading zero"
   matches '[01]' "$E2E_KEEP" || fail "E2E_KEEP must be 0 or 1"
 }
 
 check_prereqs() {
-  for t in docker go; do command -v "$t" >/dev/null || fail "$t not found on this machine"; done
+  command -v docker >/dev/null || fail "docker not found on this machine"
   [ "$(docker inspect -f '{{.State.Running}}' "$E2E_NODE" 2>/dev/null)" = true ] || fail "kind node $E2E_NODE is not running"
   in_node sh -c 'for t in oras kubectl diff sed sort mktemp sha256sum; do
     command -v "$t" >/dev/null || { echo "$t not found in the kind node" >&2; exit 1; }; done' || fail "missing tools in the node"
@@ -133,8 +144,10 @@ check_prereqs() {
   kn get namespace "$E2E_ARGOCD_NS" -o name >/dev/null || fail "no namespace $E2E_ARGOCD_NS"
 }
 
-# cleanup deletes by exact name, waits for each object, and checks that
-# nothing outside the prefix changed. It returns 1 if anything is left.
+# cleanup [earlier] deletes by exact name, waits for each object, and checks
+# that no other name changed since the run's snapshot. It returns 1 if
+# anything is left. With earlier it removes an older run before this one, and
+# a change since that run's snapshot only warns: it can be someone else's.
 cleanup() {
   rc=0
   for o in $objects; do
@@ -142,8 +155,9 @@ cleanup() {
   done
   if in_node test -f "$node_dir/names.before"; then
     before=$(in_node cat "$node_dir/names.before") && after=$(snapshot) || after=unknown
-    if [ "$before" = "$after" ]; then log "cleanup: ${after%% *} names outside the prefix, unchanged"
-    else log "cleanup: names outside the prefix changed (count and hash: $before, now $after)"; rc=1; fi
+    if [ "$before" = "$after" ]; then log "cleanup: ${after%% *} other names, unchanged"
+    elif [ "${1-}" = earlier ]; then log "cleanup: warning: other names changed since the earlier run's snapshot"
+    else log "cleanup: other names changed (count and hash: $before, now $after)"; rc=1; fi
   fi
   in_node rm -rf "$node_dir" || rc=1
   for o in $objects; do
@@ -179,13 +193,14 @@ delete() {
 
 on_exit() {
   status=$?
+  trap '' INT TERM # a second Ctrl-C mustn't stop cleanup halfway
   trap - EXIT
   if [ "$armed" = 1 ] && [ "$E2E_KEEP" = 1 ]; then
     log "E2E_KEEP=1: everything left in place; remove it with hack/e2e/kind.sh cleanup"
   elif [ "$armed" = 1 ] && ! cleanup; then
     status=1
   fi
-  [ -z "$host_tmp" ] || rm -rf "$host_tmp"
+  [ -z "$host_tmp" ] || rm -rf "$host_tmp" || true
   if [ "$status" = 0 ]; then log "PASS"; else log "FAIL (exit $status)"; fi
   exit "$status"
 }
@@ -209,7 +224,7 @@ setup() {
   done
   if [ "$leftover" = 1 ] || in_node test -e "$node_dir"; then
     log "removing what an earlier run left"
-    cleanup || fail "could not remove the earlier run"
+    cleanup earlier || fail "could not remove the earlier run"
   fi
   armed=1
   before=$(snapshot)
@@ -226,10 +241,13 @@ setup() {
   in_node sh -c 'cd "$1" && oras push --plain-http "$2" .:application/vnd.oci.image.layer.v1.tar+gzip >/dev/null' \
     sh "$node_dir/gitops" "$repo/gitops:dev"
   digest=$(in_node oras resolve --plain-http "$repo/gitops:dev")
+  matches 'sha256:[0-9a-f]{64}' "$digest" || fail "oras resolve returned '$digest', not a digest"
 
+  # create, not apply: an object someone made since the label check fails
+  # the run instead of being taken over.
   log "creating the namespace, repo-creds Secret, AppProject and Application"
   for f in namespace repo-creds appproject application; do
-    template "$root/test/e2e/argocd/$f.yaml" | kn apply -f - >/dev/null
+    template "$root/test/e2e/argocd/$f.yaml" | kn create -f - >/dev/null
   done
   wait_synced "$digest"
   kn -n "$E2E_PREFIX" rollout status deployment/configupdater-e2e --timeout=60s >/dev/null || fail "rollout did not finish"
@@ -240,18 +258,32 @@ setup() {
 # Cases. Add case_<name> functions here and their names to all_cases.
 all_cases=""
 
+# is_case NAME: NAME is listed in all_cases and case_NAME is a shell function.
+is_case() {
+  matches '[a-z][a-z0-9_]*' "$1" || return 1
+  case " $all_cases " in *" $1 "*) ;; *) return 1 ;; esac
+  case $(command -V "case_$1" 2>/dev/null | sed -n 1p) in
+    "case_$1 is a function" | "case_$1 is a shell function") return 0 ;;
+  esac
+  return 1
+}
+
 main() {
   check_settings
-  cases=${E2E_CASES-$all_cases}
-  for c in $cases; do
-    if ! matches "[a-z][a-z0-9_]*" "$c" || ! command -v "case_$c" >/dev/null; then fail "unknown case: $c"; fi
+  set -f # case names are words, never globs
+  # shellcheck disable=SC2086
+  set -- ${E2E_CASES-$all_cases}
+  set +f
+  for c in "$@"; do
+    is_case "$c" || fail "unknown case: $c (known: ${all_cases:-none})"
   done
+  command -v go >/dev/null || fail "go not found on this machine"
   check_prereqs
   trap on_exit EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   setup
-  for c in $cases; do
+  for c in "$@"; do
     t=$(date +%s)
     log "case $c"
     "case_$c"
