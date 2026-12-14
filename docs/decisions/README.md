@@ -32,3 +32,4 @@ Records are never deleted. To reverse one, write a new record and mark the old o
 Add a line here for each new record; `hack/verify.sh architecture` fails when one is missing:
 
 - [0001: Tighter validation rules](0001-tighter-validation-rules.md)
+- [0002: Ship render in CI before the controller](0002-render-in-ci.md)

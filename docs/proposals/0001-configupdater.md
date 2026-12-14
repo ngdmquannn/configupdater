@@ -4,7 +4,7 @@ authors:
   - "@ngdmquannn"
 status: provisional
 creation-date: 2026-12-13
-last-updated: 2026-12-13
+last-updated: 2026-12-14
 api-version: configupdater.ngdmquannn.github.io/v1alpha1
 ---
 
@@ -49,6 +49,8 @@ Application developers own a set of runtime flags, arguments and environment var
 ConfigUpdater moves these values back to the application repository. Developers declare them in an `app-config.yaml` file. CI publishes the file as an OCI artifact next to the image. A Kubernetes controller, modelled on [argocd-image-updater](https://github.com/argoproj-labs/argocd-image-updater), watches the artifact, validates it, and writes it back to the GitOps repository as a Kustomize Component, either as a direct commit or as a pull request. The GitOps engine (Argo CD, Flux) then rolls the change out as usual.
 
 Before writing anything, the controller checks that every flag in the new configuration is understood by the image that is currently deployed. It reads this from a *flag schema* that CI attaches to the image as an OCI referrer.
+
+Until the controller ships, a CI job runs the same rendering and validation and publishes the result as a merge request or as an OCI artifact of the GitOps tree ([decision 0002](../decisions/0002-render-in-ci.md)).
 
 ## Motivation
 
@@ -341,6 +343,7 @@ metadata:
    ```
    `flagschema.json` lists what the binary understands: `{"flags": ["checkout-v2", ...], "env": ["FEATURE_NEW_LOBBY", ...]}`. How it is produced is up to the project: parse the output of `-help` for Go programs, export a constant list from the code, and so on.
 4. **Lint before publishing the image**: `configupdater lint --schema flagschema.json --container api app-config.yaml` fails when the configuration sets something the new binary does not declare. A flag schema describes one image, so `--container` selects the matching key in `workloads`. This catches the flag-removal case before the image updater can deploy it.
+5. **Render without the controller** (interim, see [decision 0002](../decisions/0002-render-in-ci.md)): a job in the GitOps repository's pipeline or in the application pipeline picks the AppConfig tag with the highest `seq`, runs `configupdater lint` and `configupdater render --source "$CONFIG_REPO:<tag>" --digest <digest>`, and publishes the tree as an OCI artifact or a merge request from `configupdater/<name>`. It MUST publish nothing when render fails or the tree is unchanged.
 
 ### Reconciliation
 
@@ -454,7 +457,7 @@ One container image, `ghcr.io/ngdmquannn/configupdater`, built for `linux/amd64`
 |---|---|---|
 | `configupdater controller` | the cluster | Runs the reconciler. |
 | `configupdater lint` | application CI | Validates `app-config.yaml` and checks it against a flag schema. |
-| `configupdater render` | developers, CI | Renders the Component for a `ConfigUpdater` and a local checkout of the GitOps repository, so a change can be previewed before it is published. |
+| `configupdater render` | developers, CI | Renders the Component for a `ConfigUpdater` and a local checkout of the GitOps repository, so a change can be previewed before it is published. Until the controller ships, CI uses it to publish the change ([decision 0002](../decisions/0002-render-in-ci.md)). |
 
 The same binary is published as archives on GitHub releases for people who prefer not to run CI jobs in a container.
 
@@ -499,6 +502,7 @@ Pods run with the `restricted` Pod Security Standard: non-root, read-only root f
 - **Kustomize**: generated Components build against fixtures for Deployment and Rollout, with and without existing `args`/`env`; the `test` operation fails when containers are reordered; symlinks, `..` and remote resources are refused.
 - **Controller** (envtest): conditions and reasons, Events, `suspend`, glob targets picking up new directories, guardrail violations.
 - **End to end** (kind + zot or Harbor + Gitea or GitLab): push, attach, lint, direct commit, merge request lifecycle including force-push updates and the no-reopen rule.
+- **End to end, CI path** (`hack/e2e/kind.sh`: kind, a plain-HTTP registry, Argo CD): render, OCI publish and sync, and rejected, unchanged and out-of-order configurations.
 
 ### Graduation Criteria
 
@@ -516,10 +520,10 @@ Pods run with the `restricted` Pod Security Standard: non-root, read-only root f
 ## Alternatives
 
 1. **Mount the configuration as an image volume** and let the application read it. The controller becomes trivial (bump a reference), but it needs Kubernetes 1.33+ with the `ImageVolume` feature gate, application changes, and reviewers only see a digest change. Better suited to larger data files.
-2. **Have CI commit to the GitOps repository directly.** No controller, but every application pipeline needs write access to the deployment repository, and there is no single place to enforce policy or compatibility.
+2. **Have CI commit to the GitOps repository directly.** No controller, but every application pipeline needs write access to the deployment repository, and there is no single place to enforce policy or compatibility. Supported as an interim path, see [decision 0002](../decisions/0002-render-in-ci.md); running the job in the GitOps repository's pipeline keeps write access out of application pipelines.
 3. **Existing tools.**
    - *argocd-image-updater*: tracks images, not arbitrary artifacts; its `newest-build` strategy relies on image metadata that ORAS artifacts lack.
-   - *Argo CD OCI sources*: can sync manifests from an artifact, but the deployed version is no longer recorded in Git and there is no compatibility check.
+   - *Argo CD OCI sources*: can sync manifests from an artifact, but the deployed version is no longer recorded in Git and there is no compatibility check. Supported as an interim path, see [decision 0002](../decisions/0002-render-in-ci.md).
    - *Flux OCIRepository*: close in spirit, but it means running a second GitOps engine next to Argo CD.
    - *Kargo*: full promotion pipelines; much heavier than this problem needs, and warehouses do not subscribe to arbitrary OCI artifacts.
    - *Score*: describes workloads and generates manifests; it does not watch or version configuration.
@@ -528,3 +532,4 @@ Pods run with the `restricted` Pod Security Standard: non-root, read-only root f
 
 - 2026-12-13: Proposal drafted.
 - 2026-12-13: Validation rules tightened while building `configupdater lint` ([decision 0001](../decisions/0001-tighter-validation-rules.md)).
+- 2026-12-14: Render in CI ships in v0.1.0 before the controller, publishing a merge request or an OCI artifact ([decision 0002](../decisions/0002-render-in-ci.md)).
