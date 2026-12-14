@@ -24,14 +24,20 @@ echo "configupdater $*" >>"$STUB_REGISTRY/log"
 case $1 in lint) exit "${STUB_LINT_RC:-0}" ;; esac
 EOF
 chmod +x "$t/cu/configupdater"
+# isolate_git keeps the developer's repository and settings out of reach.
 # A Git hook, such as pre-commit running hack/verify.sh, exports GIT_DIR and
-# GIT_INDEX_FILE for the real repository. Drop every GIT_ variable so the
-# throwaway repositories can't reach it, and stop Git from looking above $t.
-for v in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
-export GIT_CEILING_DIRECTORIES="$t"
-# Keep the developer's Git settings, such as commit signing, out of the tests.
-export HOME="$t/home" GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com \
-  GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+# GIT_INDEX_FILE for the real repository, so drop every GIT_ variable and
+# stop Git from looking above $t. Then ignore the system, global and XDG
+# config, where hooks or commit signing could be set, and allow only local
+# remotes.
+isolate_git() {
+  for v in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+  export GIT_CEILING_DIRECTORIES="$t" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+    XDG_CONFIG_HOME="$t/home/.config" GIT_ALLOW_PROTOCOL=file HOME="$t/home" \
+    GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com \
+    GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
+}
+isolate_git
 cfg=registry.example.com/shop/api-config
 
 # start NAME begins a test with an empty registry.
@@ -91,6 +97,27 @@ rendered() {
   echo "patches: [{path: app.patch.yaml}] # $1" >"$g/dev/app-config/kustomization.yaml"
   echo "value: $1" >"$g/dev/app-config/app.patch.yaml"
 }
+
+# The harness itself
+
+start "the tests never read the developer's Git config"
+mkdir -p "$t/hostile/xdg/git" "$t/hostile/hooks"
+printf '#!/bin/sh\necho ran >>"%s"\n' "$t/hostile/marker" >"$t/hostile/hooks/pre-commit"
+chmod +x "$t/hostile/hooks/pre-commit"
+printf '[core]\n\thooksPath = %s\n' "$t/hostile/hooks" >"$t/hostile/xdg/git/config"
+hostile_commit() {
+  d=$(mktemp -d "$t/hostile/repo.XXXXXX")
+  git -c init.defaultBranch=main init -q "$d" && echo x >"$d/x" && git -C "$d" add x && git -C "$d" commit -q -m x
+}
+out=""
+# Without isolate_git, the hostile config's hook runs: the probe works.
+# shellcheck disable=SC2030,SC2031 # the subshell keeps the changes local
+(unset GIT_CONFIG_GLOBAL; export XDG_CONFIG_HOME="$t/hostile/xdg"; hostile_commit)
+[ -f "$t/hostile/marker" ] || bad "the probe failed: the hook didn't run without isolate_git"
+rm -f "$t/hostile/marker"
+# shellcheck disable=SC2030,SC2031 # the subshell keeps the changes local
+(export XDG_CONFIG_HOME="$t/hostile/xdg" GIT_CONFIG_GLOBAL="$t/hostile/xdg/git/config"; isolate_git; hostile_commit)
+[ ! -f "$t/hostile/marker" ] || bad "a hook from the developer's Git config ran"
 
 # render-newest.sh
 

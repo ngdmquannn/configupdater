@@ -82,7 +82,10 @@ check_fixture() {
 check_scripts() {
   echo "Shell scripts"
   local scripts=(examples/ci/*.sh hack/e2e/kind.sh test/ci-scripts/run.sh test/ci-scripts/oras)
-  if ! command -v shellcheck >/dev/null; then warn "shellcheck not installed"
+  # CI must run shellcheck; only a local run may skip it.
+  if ! command -v shellcheck >/dev/null; then
+    if [ -n "${CI-}" ]; then bad "shellcheck not installed (required in CI)"
+    else warn "shellcheck not installed"; fi
   elif shellcheck -s sh "${scripts[@]}"; then pass "shellcheck -s sh"
   else bad "shellcheck found issues"; fi
   # The examples/ci scripts against a stub oras; no cluster or registry.
