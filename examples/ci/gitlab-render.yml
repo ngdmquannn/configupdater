@@ -17,14 +17,14 @@
 #                           (registry.example.com/shop/deploy)
 # CONFIGUPDATER_URL         release archive that contains the configupdater CLI
 # CONFIGUPDATER_SHA256      SHA-256 of that archive, from the release's checksums
-# ORAS_SHA256               SHA-256 of the ORAS_URL archive, from the oras
-#                           release's checksums
 # CONFIG_PULL_USER/_PASSWORD      pull access to CONFIG_REPO only
-# PUBLISH_PUSH_USER/_PASSWORD     pull and push access to PUBLISH_REPO only;
-#                                 the OCI job
+# PUBLISH_PUSH_USER/_PASSWORD     pull and push access to PUBLISH_REPO only,
+#                                 used by the OCI job; environment scope
+#                                 configupdater-dev
 # GITOPS_PUSH_TOKEN         project access token on this repository, role
-#                           Developer, scope write_repository; the merge
-#                           request job
+#                           Developer, scope write_repository, used by the
+#                           merge request job; environment scope
+#                           configupdater-prod
 #
 # Set per job, below: ENV_PREFIX (tag prefix of the environment), CU_FILE
 # (ConfigUpdater file), PUBLISH_BRANCH (branch the job deploys or targets),
@@ -34,23 +34,34 @@
 # Project settings these jobs rely on:
 #   - PUBLISH_BRANCH is a protected branch, so only it sees the credentials;
 #     configupdater/* branches stay unprotected for the merge request job.
-#   - Settings > CI/CD > Variables: set the minimum role to use pipeline
-#     variables to "No one allowed". A trigger or schedule then can't
-#     override CONFIG_REPO, CONFIGUPDATER_URL or any other variable.
+#   - configupdater-dev and configupdater-prod are protected environments.
+#     Scope each credential to the one environment whose job needs it, so
+#     the OCI job never gets GITOPS_PUSH_TOKEN and the merge request job
+#     never gets PUBLISH_PUSH_PASSWORD.
+#   - Settings > CI/CD > Variables: set "Minimum role to use pipeline
+#     variables" to "No one allowed" (no_one_allowed). It covers the
+#     triggers API too, so a trigger or schedule can't override
+#     CONFIG_REPO, CONFIGUPDATER_URL or any other variable.
+#   - A pipeline schedule or trigger token runs as the user who owns it.
+#     That user must be allowed to push or merge to PUBLISH_BRANCH and to
+#     deploy to the protected environment, or the jobs don't run.
 #   - Turn on tag immutability for CONFIG_REPO, and for PUBLISH_REPO with
 #     MOVING_TAG excluded.
 #   - A pipeline schedule on PUBLISH_BRANCH, every 15 minutes for example.
 #     To render sooner, add the optional trigger job in gitlab-ci.yml to the
 #     application pipeline, with a pipeline trigger token of this project.
 #   - Jobs of one environment run one at a time through resource_group. To
-#     run them in pipeline order, set the group's process mode once:
-#     PUT /projects/:id/resource_groups/configupdater-dev with
+#     run them in pipeline order, set each group's process mode once. A
+#     group exists only after a job that names it has run, so do it after
+#     the first pipeline: PUT /projects/:id/resource_groups/configupdater-dev
+#     and PUT /projects/:id/resource_groups/configupdater-prod, each with
 #     process_mode=oldest_first.
 
 variables:
   # Pin the image by digest: these jobs see registry credentials.
-  ALPINE_IMAGE: alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+  ALPINE_IMAGE: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
   ORAS_URL: https://github.com/oras-project/oras/releases/download/v1.3.0/oras_1.3.0_linux_amd64.tar.gz
+  ORAS_SHA256: 6cdc692f929100feb08aa8de584d02f7bcc30ec7d88bc2adc2054d782db57c64
 
 # Install oras and the CLI, check both before extracting anything, then
 # render with pull access only.
@@ -80,14 +91,19 @@ variables:
     - DOCKER_CONFIG=$(mktemp -d); export DOCKER_CONFIG
     - printf '%s' "$CONFIG_PULL_PASSWORD" | oras login "$REGISTRY_HOST" -u "$CONFIG_PULL_USER" --password-stdin
     - |
+      # render parses developer YAML: keep every credential out of its
+      # environment. The pull login is in DOCKER_CONFIG.
       rc=0
-      sh ci/render-newest.sh "$CONFIG_REPO" "$ENV_PREFIX" . "$CU_FILE" >/tmp/render.out || rc=$?
+      env -u CONFIG_PULL_USER -u CONFIG_PULL_PASSWORD -u PUBLISH_PUSH_USER -u PUBLISH_PUSH_PASSWORD -u GITOPS_PUSH_TOKEN \
+        sh ci/render-newest.sh "$CONFIG_REPO" "$ENV_PREFIX" . "$CU_FILE" >/tmp/render.out || rc=$?
       cat /tmp/render.out
       rm -rf "$DOCKER_CONFIG"
       test "$rc" -eq 0
-      TAG=$(sed -n 's/^TAG=//p' /tmp/render.out)
-      SEQ=$(sed -n 's/^SEQ=//p' /tmp/render.out)
-      DIGEST=$(sed -n 's/^DIGEST=//p' /tmp/render.out)
+      # Each flavor uses some of these.
+      # shellcheck disable=SC2034
+      TAG=$(sed -n 's/^TAG=//p' /tmp/render.out) \
+        SEQ=$(sed -n 's/^SEQ=//p' /tmp/render.out) \
+        DIGEST=$(sed -n 's/^DIGEST=//p' /tmp/render.out)
 
 # Publish the rendered tree as an OCI artifact; Argo CD syncs MOVING_TAG.
 # Use it for an environment that may deploy without review, such as dev.
@@ -119,7 +135,6 @@ variables:
         echo "$PUBLISH_BRANCH already holds this configuration; nothing proposed"
         exit 0
       fi
-      dirs=$(git diff --cached --name-only | sed -n 's,app-config/[^/]*$,app-config,p' | sort -u | tr '\n' ' ')
       git -c user.name=ConfigUpdater -c user.email=configupdater@git.example.com \
         commit --quiet -m "config($CU_NAME): $TAG"
       branch="configupdater/$CU_NAME"
@@ -129,12 +144,21 @@ variables:
         exit 0
       fi
       # Generated text only: digests, the GitOps commit and the changed
-      # directories, never flag values. A push option can't hold a newline.
-      desc="AppConfig $CONFIG_REPO:$TAG, digest $DIGEST. GitOps commit $CI_COMMIT_SHA. Changed: $dirs"
+      # directories, never flag values. git push -o rejects a newline, but
+      # GitLab turns a literal \n in the description into one.
+      # shellcheck disable=SC2016
+      dirs=$(git diff --name-only HEAD~1 HEAD | sed -n 's,app-config/[^/]*$,app-config,p' | sort -u |
+        sed -e 's,.*,- `&`,' -e '$!s,$,\\n,' | tr -d '\n')
+      # shellcheck disable=SC2016
+      desc=$(printf 'AppConfig: `%s:%s`\\nDigest: `%s`\\nGitOps commit: %s\\n\\nChanged directories:\\n\\n%s' \
+        "$CONFIG_REPO" "$TAG" "$DIGEST" "$CI_COMMIT_SHA" "$dirs")
       # The helper reads the token from the environment, so it never shows
       # up in a URL or an argument list. The user name in the URL keeps the
       # runner's own URL rewrite, which adds the read-only job token, away.
+      # Pushing again with merge_request.create updates the open merge
+      # request instead of opening a second one.
       push_url=$(printf '%s' "$CI_SERVER_URL" | sed 's,://,://oauth2@,')/$CI_PROJECT_PATH.git
+      # shellcheck disable=SC2016
       git -c credential.helper= \
         -c credential.helper='!f() { echo username=oauth2; echo "password=$GITOPS_PUSH_TOKEN"; }; f' \
         push --force --quiet \
@@ -145,10 +169,12 @@ variables:
         -o merge_request.remove_source_branch \
         "$push_url" "HEAD:refs/heads/$branch"
 
-# One job per environment. A job name and its resource_group name the
-# environment, so a schedule and a trigger never publish at the same time.
+# One job per environment. A job's environment scopes its credentials, and
+# its resource_group keeps a schedule and a trigger from publishing at the
+# same time.
 configupdater-dev:
   extends: .configupdater-oci
+  environment: configupdater-dev
   resource_group: configupdater-dev
   variables:
     ENV_PREFIX: dev
@@ -158,6 +184,7 @@ configupdater-dev:
 
 configupdater-prod:
   extends: .configupdater-merge-request
+  environment: configupdater-prod
   resource_group: configupdater-prod
   variables:
     ENV_PREFIX: release

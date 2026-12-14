@@ -20,7 +20,7 @@
 variables:
   # Pin images by digest: these jobs see registry credentials.
   ORAS_IMAGE: ghcr.io/oras-project/oras:v1.3.0@sha256:6ce045ce069a89934d6666b8b49f9c4c0145201bd6de6dbe2aee267814c55468
-  ALPINE_IMAGE: alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+  ALPINE_IMAGE: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
   APPCONFIG_TYPE: application/vnd.ngdmquannn.configupdater.appconfig.v1+yaml
   FLAGSCHEMA_TYPE: application/vnd.ngdmquannn.configupdater.flagschema.v1+json
 
