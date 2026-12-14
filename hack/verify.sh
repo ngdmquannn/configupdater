@@ -3,7 +3,7 @@
 # them (the pre-commit hook does this). Pass names to run a subset:
 #
 #   hack/verify.sh               # everything
-#   hack/verify.sh prose agents  # what the Docs workflow runs
+#   hack/verify.sh prose agents  # part of what the CI workflow runs
 #
 # Checks: go, lint, secrets, yaml, fixture, diagrams, prose, agents, private-terms.
 #
@@ -44,7 +44,7 @@ check_lint() {
 check_secrets() {
   echo "Secrets"
   if ! command -v gitleaks >/dev/null; then warn "gitleaks not installed"; return; fi
-  # Staged changes only; the Secrets workflow scans the full history.
+  # Staged changes only; the Security workflow scans the full history.
   if gitleaks git --pre-commit --staged --redact --no-banner --log-level warn .; then
     pass "no secrets in staged changes"
   else bad "gitleaks found a secret in staged changes"; fi

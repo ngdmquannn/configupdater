@@ -1,0 +1,103 @@
+# GitLab CI for mirrors of this repository. GitHub Actions in .github/ is
+# the canonical pipeline and the only one that releases; this file runs the
+# same checks on GitLab. To use it, set Settings > CI/CD > General pipelines
+# > CI/CD configuration file to .gitlab/ci.yml.
+#
+# Images are pinned by digest; update the tag and the digest together. The
+# SAST and secret detection jobs come from GitLab's bundled templates and
+# use GitLab's analyzer images, which follow the instance's versions.
+#
+# Mark every CI/CD variable Protected and keep "Use separate caches for
+# protected branches" on, so pipelines for forks can't read them or poison
+# the shared Go cache.
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH =~ /^(develop|main|release)$/
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+
+stages: [test, security]
+
+variables:
+  GO_IMAGE: golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
+  KUBECTL_VERSION: v1.37.4
+  KUBECTL_SHA256: dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
+  GOTOOLCHAIN: local
+  # Run the SAST and secret detection templates in merge request pipelines too.
+  AST_ENABLE_MR_PIPELINES: "true"
+
+include:
+  # GitLab's own SAST (Semgrep-based for Go) and secret detection (gitleaks).
+  - template: Jobs/SAST.gitlab-ci.yml
+  - template: Jobs/Secret-Detection.gitlab-ci.yml
+
+.go:
+  image: $GO_IMAGE
+  cache:
+    key: go-$CI_COMMIT_REF_SLUG
+    paths: [.cache/go-build, .cache/go-mod]
+  variables:
+    GOCACHE: $CI_PROJECT_DIR/.cache/go-build
+    GOMODCACHE: $CI_PROJECT_DIR/.cache/go-mod
+
+test:
+  extends: .go
+  stage: test
+  script:
+    - go build ./...
+    - go test -race ./...
+    - hack/verify.sh go
+
+lint:
+  stage: test
+  image: golangci/golangci-lint:v2.16.0@sha256:8e228091f8898f4c47250baee41ec2a45efe3a4e8d34872a3d041b05ce86ff93
+  script:
+    - golangci-lint run ./...
+
+repo-checks:
+  extends: .go
+  stage: test
+  before_script:
+    - apt-get update -q && apt-get install -y -q python3-yaml
+    - curl -fsSLo /usr/local/bin/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+    - echo "${KUBECTL_SHA256}  /usr/local/bin/kubectl" | sha256sum -c -
+    - chmod +x /usr/local/bin/kubectl
+  script:
+    - hack/verify.sh prose agents yaml fixture
+
+commit-messages:
+  extends: .go
+  stage: test
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    GIT_DEPTH: 0
+  script:
+    - |
+      status=0
+      # Merge commits and Dependabot commits are skipped; in merged-results
+      # pipelines CI_COMMIT_SHA is a synthetic merge, so use the source branch.
+      for c in $(git rev-list --no-merges "$CI_MERGE_REQUEST_DIFF_BASE_SHA..${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"); do
+        [ "$(git log -1 --format=%ae "$c")" = "49699333+dependabot[bot]@users.noreply.github.com" ] && continue
+        git log -1 --format=%B "$c" > /tmp/msg
+        .githooks/commit-msg /tmp/msg || { echo "in commit $c"; status=1; }
+        hack/commit-size-recommend.sh "$c"
+      done
+      exit $status
+
+# Security stage: SAST and secret detection come from the GitLab templates
+# included above; moving them here keeps every scanner in one column.
+sast:
+  stage: security
+
+secret_detection:
+  stage: security
+
+# SCA: only vulnerabilities the code can reach, from the Go vulnerability
+# database. (GitLab's dependency scanning needs the Ultimate tier.)
+govulncheck:
+  extends: .go
+  stage: security
+  script:
+    - go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
