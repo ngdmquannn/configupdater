@@ -50,7 +50,7 @@ ConfigUpdater moves these values back to the application repository. Developers 
 
 Before writing anything, the controller checks that every flag in the new configuration is understood by the image that is currently deployed. It reads this from a *flag schema* that CI attaches to the image as an OCI referrer.
 
-Until the controller ships, a CI job runs the same rendering and validation and publishes the result as a merge request or as an OCI artifact of the GitOps tree ([decision 0002](../decisions/0002-render-in-ci.md)).
+Until the controller ships, a CI job runs the same rendering and validation, without the flag schema check, and publishes the result as a merge request or as an OCI artifact of the GitOps tree ([decision 0002](../decisions/0002-render-in-ci.md)).
 
 ## Motivation
 
@@ -457,7 +457,7 @@ One container image, `ghcr.io/ngdmquannn/configupdater`, built for `linux/amd64`
 |---|---|---|
 | `configupdater controller` | the cluster | Runs the reconciler. |
 | `configupdater lint` | application CI | Validates `app-config.yaml` and checks it against a flag schema. |
-| `configupdater render` | developers, CI | Renders the Component for a `ConfigUpdater` and a local checkout of the GitOps repository, so a change can be previewed before it is published. Until the controller ships, CI uses it to publish the change ([decision 0002](../decisions/0002-render-in-ci.md)). |
+| `configupdater render` | developers, CI | Renders the Component for a `ConfigUpdater` and a local checkout of the GitOps repository, so a change can be previewed before it is published. Until the controller ships, CI runs it before publishing the change ([decision 0002](../decisions/0002-render-in-ci.md)). |
 
 The same binary is published as archives on GitHub releases for people who prefer not to run CI jobs in a container.
 
@@ -520,10 +520,10 @@ Pods run with the `restricted` Pod Security Standard: non-root, read-only root f
 ## Alternatives
 
 1. **Mount the configuration as an image volume** and let the application read it. The controller becomes trivial (bump a reference), but it needs Kubernetes 1.33+ with the `ImageVolume` feature gate, application changes, and reviewers only see a digest change. Better suited to larger data files.
-2. **Have CI commit to the GitOps repository directly.** No controller, but every application pipeline needs write access to the deployment repository, and there is no single place to enforce policy or compatibility. Supported as an interim path, see [decision 0002](../decisions/0002-render-in-ci.md); running the job in the GitOps repository's pipeline keeps write access out of application pipelines.
+2. **Have CI commit to the GitOps repository directly.** No controller, but every application pipeline needs write access to the deployment repository, and there is no single place to enforce policy or compatibility. In merge request form, an interim path with these costs kept, see [decision 0002](../decisions/0002-render-in-ci.md). Running the job in the GitOps repository's pipeline keeps write access out of application pipelines, but still gives up the controller's guardrails.
 3. **Existing tools.**
    - *argocd-image-updater*: tracks images, not arbitrary artifacts; its `newest-build` strategy relies on image metadata that ORAS artifacts lack.
-   - *Argo CD OCI sources*: can sync manifests from an artifact, but the deployed version is no longer recorded in Git and there is no compatibility check. Supported as an interim path, see [decision 0002](../decisions/0002-render-in-ci.md).
+   - *Argo CD OCI sources*: can sync manifests from an artifact, but the deployed version is no longer recorded in Git and there is no compatibility check. An interim path with these costs kept, see [decision 0002](../decisions/0002-render-in-ci.md).
    - *Flux OCIRepository*: close in spirit, but it means running a second GitOps engine next to Argo CD.
    - *Kargo*: full promotion pipelines; much heavier than this problem needs, and warehouses do not subscribe to arbitrary OCI artifacts.
    - *Score*: describes workloads and generates manifests; it does not watch or version configuration.
