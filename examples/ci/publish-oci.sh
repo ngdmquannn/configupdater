@@ -1,33 +1,53 @@
 #!/bin/sh
 # Publish a rendered GitOps tree as an OCI artifact and move a tag to it.
 #
-#   publish-oci.sh GITOPS_DIR PUBLISH_REPO MOVING_TAG TAG_SEQ REVISION
+#   PUBLISH_BRANCH=dev publish-oci.sh GITOPS_DIR PUBLISH_REPO MOVING_TAG TAG_SEQ REVISION
 #
-# GITOPS_DIR    checkout that render-newest.sh wrote into
+# GITOPS_DIR    top of the Git checkout that render-newest.sh wrote into
 # PUBLISH_REPO  OCI repository that holds only deploy trees, the Argo CD
 #               repoURL without oci:// (registry.example.com/shop/deploy)
 # MOVING_TAG    tag the Argo CD targetRevision names, usually the environment
 #               (dev); it's also the prefix of the immutable tags
-# TAG_SEQ       seq of the AppConfig tag that was rendered
-# REVISION      GitOps commit, 7 to 40 lowercase hex digits
+# TAG_SEQ       seq of the AppConfig that was rendered, SEQ= of render-newest.sh
+# REVISION      GitOps commit, 7 to 40 lowercase hex digits, a prefix of HEAD
 #
-# It stages a copy of GITOPS_DIR without .git, pulls MOVING_TAG into an
-# empty directory and compares the two with diff -r. When they differ, it
-# pushes the copy as <MOVING_TAG>-<TAG_SEQ>-<REVISION>, then moves MOVING_TAG
-# to it and prints TAG= and DIGEST= lines. It pushes nothing when:
-#   - the trees are equal
-#   - MOVING_TAG points to an immutable tag with a higher seq than TAG_SEQ,
-#     so an older or retried job never moves the environment backward
-# An equal seq publishes: a GitOps change with the same AppConfig. Run one
-# job at a time per environment; this script doesn't lock.
+# Production MUST use git mode, the default. PUBLISH_BRANCH names the branch
+# the checkout deploys. The script fetches it and publishes only when HEAD
+# is its tip, so a retried job for an older commit prints "not the branch
+# tip, nothing published" and exits 0. It stages the files Git tracks, as
+# committed, plus the rendered */app-config/*.yaml files. Untracked files,
+# such as .netrc, .docker/config.json or a dotenv file, never ship.
 #
-# Exit status: 0 published or nothing to publish, 1 the immutable tag exists
-# with other content, 2 a usage, registry or I/O error.
+# PUBLISH_WITHOUT_GIT=1 is for tests on a directory that isn't a checkout.
+# It copies everything in GITOPS_DIR except .git, secrets included, and
+# skips the branch tip check.
+#
+# It pulls MOVING_TAG into an empty directory and compares it with the
+# staged tree using diff -r. When they differ, it pushes the tree as
+# <MOVING_TAG>-<TAG_SEQ>-<REVISION>, moves MOVING_TAG to it and prints TAG=
+# and DIGEST= lines. It pushes nothing when the trees are equal, or when
+# MOVING_TAG points to an immutable tag with a higher seq. An equal seq
+# publishes: a GitOps change with the same AppConfig.
+#
+# Jobs MUST be serialized per environment, with a GitLab resource_group or
+# GitHub Actions concurrency. The script doesn't lock. It exits 1 when
+# MOVING_TAG moves while it runs, or points to a digest that no immutable
+# tag names.
+#
+# Turn on tag immutability for PUBLISH_REPO, with MOVING_TAG excluded, and
+# give only this job push access. One AppConfig with a huge seq pins the
+# environment: nothing with a lower seq publishes until someone deletes the
+# tags with that seq in both repositories.
+#
+# Exit status: 0 published or nothing to publish, 1 a conflict in the
+# registry (the cases above, or the immutable tag holds another tree), 2 a
+# usage, Git, registry or I/O error.
 #
 # ORAS_FLAGS holds extra oras options, split on spaces: --plain-http for a
-# registry without TLS. Log in with oras login --password-stdin before.
+# registry without TLS. Log in with push access (oras login
+# --password-stdin) only now, after render-newest.sh ran with pull access.
 #
-# Needs oras 1.1 or later, sed, sort, diff, mktemp, cp and find. See
+# Needs oras 1.2 or later, git, sed, sort, diff, mktemp, cp and find. See
 # decision 0002; the controller replaces this script.
 set -eu
 export LC_ALL=C
@@ -35,9 +55,19 @@ export LC_ALL=C
 layer_type=application/vnd.oci.image.layer.v1.tar+gzip
 say() { printf 'publish-oci: %s\n' "$*"; }
 err() { printf 'publish-oci: %s\n' "$*" >&2; }
-[ $# -eq 5 ] || { err "usage: publish-oci.sh GITOPS_DIR PUBLISH_REPO MOVING_TAG TAG_SEQ REVISION"; exit 2; }
+[ $# -eq 5 ] || { err "usage: PUBLISH_BRANCH=<branch> publish-oci.sh GITOPS_DIR PUBLISH_REPO MOVING_TAG TAG_SEQ REVISION"; exit 2; }
 gitops_dir=$1 repo=$2 moving=$3 seq=$4 rev=$5
 
+case ${PUBLISH_WITHOUT_GIT-} in
+  "") git_mode=1 ;;
+  1) git_mode=0 ;;
+  *) err "PUBLISH_WITHOUT_GIT must be 1 or unset"; exit 2 ;;
+esac
+tools="oras sed sort diff mktemp cp find"
+[ "$git_mode" = 0 ] || tools="$tools git"
+for t in $tools; do
+  command -v "$t" >/dev/null || { err "$t not found"; exit 2; }
+done
 [ -d "$gitops_dir" ] || { err "GITOPS_DIR $gitops_dir is not a directory"; exit 2; }
 case $repo in '' | -* | *[!A-Za-z0-9._:/-]*)
   err "PUBLISH_REPO must be a repository such as registry.example.com/shop/deploy"; exit 2 ;;
@@ -55,77 +85,136 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# oras_get PATH REF resolves REF and pulls it by digest into the empty
-# directory PATH. The digest goes to standard output.
-oras_get() {
-  # shellcheck disable=SC2086
-  d=$(oras resolve ${ORAS_FLAGS-} "$repo$2") || { err "can't resolve $repo$2"; exit 2; }
-  [ "$(printf '%s\n' "$d" | sed -n '/^sha256:[0-9a-f]\{64\}$/p')" = "$d" ] ||
-    { err "oras resolve returned something other than a sha256 digest"; exit 2; }
-  mkdir "$1"
-  # shellcheck disable=SC2086
-  oras pull ${ORAS_FLAGS-} -o "$1" "$repo@$d" >/dev/null || { err "can't pull $repo@$d"; exit 2; }
-  printf '%s\n' "$d"
+is_digest() { [ "$(printf '%s\n' "$1" | sed -n '/^sha256:[0-9a-f]\{64\}$/p')" = "$1" ]; }
+# not_found FILE: the oras error in FILE says the tag or repository is missing.
+not_found() {
+  case $(cat "$1") in *"not found"* | *NOT_FOUND* | *"name unknown"* | *NAME_UNKNOWN* | *"manifest unknown"* | *MANIFEST_UNKNOWN*) ;;
+    *) return 1 ;;
+  esac
 }
-# same PATH: the staged tree equals PATH.
+# resolve REF prints the digest of PUBLISH_REPO REF (:tag).
+resolve() {
+  # shellcheck disable=SC2086
+  r=$(oras resolve ${ORAS_FLAGS-} "$repo$1") || { err "can't resolve $repo$1"; exit 2; }
+  is_digest "$r" || { err "oras resolve returned something other than a sha256 digest"; exit 2; }
+  printf '%s\n' "$r"
+}
+# moving_digest prints the digest MOVING_TAG points to, or nothing if it
+# doesn't exist.
+moving_digest() {
+  # shellcheck disable=SC2086
+  if r=$(oras resolve ${ORAS_FLAGS-} "$repo:$moving" 2>"$work/err"); then
+    is_digest "$r" || { err "oras resolve returned something other than a sha256 digest"; exit 2; }
+    printf '%s\n' "$r"
+  elif ! not_found "$work/err"; then
+    cat "$work/err" >&2; err "can't resolve $repo:$moving"; exit 2
+  fi
+}
+# same DIGEST: the staged tree equals the artifact DIGEST, pulled into an
+# empty directory.
 same() {
-  rc=0; diff -r "$1" "$work/tree" >/dev/null || rc=$?
-  [ "$rc" -le 1 ] || { err "diff -r failed on $1"; exit 2; }
+  p=$(mktemp -d "$work/pull.XXXXXX")
+  # shellcheck disable=SC2086
+  oras pull ${ORAS_FLAGS-} -o "$p" "$repo@$1" >/dev/null || { err "can't pull $repo@$1"; exit 2; }
+  rc=0; diff -r "$p" "$work/tree" >/dev/null || rc=$?
+  [ "$rc" -le 1 ] || { err "diff -r failed"; exit 2; }
   return "$rc"
 }
+# pad turns input lines "<seq> <rest>" into "<seq padded to 18 digits>
+# <rest>", so a plain sort orders them by seq as a number, with no size limit.
+pad() { sed -e ':pad' -e 's/^[0-9]\{1,17\} /0&/' -e 't pad'; }
 
-cp -R "$gitops_dir/." "$work/tree"
-find "$work/tree" -name .git -prune -exec rm -rf {} +
-[ -z "$(find "$work/tree" -name .git)" ] || { err "can't remove .git from the staged copy"; exit 2; }
+# Stage the tree.
+if [ "$git_mode" = 1 ]; then
+  # Work on GITOPS_DIR only, never on a repository named by the caller's
+  # environment, as a Git hook sets it.
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_NAMESPACE
+  branch=${PUBLISH_BRANCH-}
+  case $branch in '' | -*) err "set PUBLISH_BRANCH to the branch this checkout deploys"; exit 2 ;; esac
+  git check-ref-format --branch "$branch" >/dev/null 2>&1 || { err "PUBLISH_BRANCH $branch is not a branch name"; exit 2; }
+  if [ "$(git -C "$gitops_dir" rev-parse --show-prefix 2>/dev/null)" != "" ] ||
+    [ "$(git -C "$gitops_dir" rev-parse --is-inside-work-tree 2>/dev/null)" != true ]; then
+    err "$gitops_dir is not the top of a Git checkout; production needs git mode, tests can set PUBLISH_WITHOUT_GIT=1"
+    exit 2
+  fi
+  head=$(git -C "$gitops_dir" rev-parse --verify 'HEAD^{commit}') || { err "can't read HEAD"; exit 2; }
+  case $head in "$rev"*) ;; *) err "REVISION $rev isn't HEAD ($head)"; exit 2 ;; esac
+  git -C "$gitops_dir" fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch" ||
+    { err "can't fetch $branch from origin"; exit 2; }
+  tip=$(git -C "$gitops_dir" rev-parse --verify "refs/remotes/origin/$branch^{commit}") || { err "can't read origin/$branch"; exit 2; }
+  if [ "$head" != "$tip" ]; then
+    say "$rev is not the tip of origin/$branch ($tip): not the branch tip, nothing published"
+    exit 0
+  fi
+  # A temporary index holds HEAD plus the rendered files, so the user's
+  # index stays as it is, and checkout-index writes only what it lists.
+  idx=$work/index
+  { GIT_INDEX_FILE=$idx git -C "$gitops_dir" read-tree HEAD &&
+    GIT_INDEX_FILE=$idx git -C "$gitops_dir" add -A -- ':(glob)**/app-config/*.yaml' &&
+    GIT_INDEX_FILE=$idx git -C "$gitops_dir" checkout-index -a --prefix="$work/tree/"; } ||
+    { err "can't stage the tracked files and the rendered app-config files"; exit 2; }
+else
+  cp -R "$gitops_dir/." "$work/tree"
+  find "$work/tree" -name .git -prune -exec rm -rf {} +
+fi
+[ -z "$(find "$work/tree" -name .git)" ] || { err "can't remove .git from the staged tree"; exit 2; }
 
-# A repository nobody pushed to yet has no tags. Registries word that
-# differently; anything else that fails stops the job.
+# Read MOVING_TAG before the tag list: a tag pushed in between then shows up
+# in the list instead of going unnoticed.
+current=$(moving_digest)
 # shellcheck disable=SC2086
 if ! oras repo tags ${ORAS_FLAGS-} "$repo" >"$work/tags" 2>"$work/err"; then
-  case $(cat "$work/err") in
-    *"name unknown"* | *NAME_UNKNOWN* | *"not found"* | *NOT_FOUND*) : >"$work/tags" ;;
-    *) cat "$work/err" >&2; err "can't list the tags of $repo"; exit 2 ;;
-  esac
+  # A repository nobody pushed to has no tags. Some registries say "not
+  # found" for other failures too, so trust it only if MOVING_TAG is
+  # missing as well.
+  if ! not_found "$work/err" || [ -n "$current" ]; then
+    cat "$work/err" >&2; err "can't list the tags of $repo"; exit 2
+  fi
+  : >"$work/tags"
 fi
 
-if [ -n "$(sed -n "/^$moving\$/p" "$work/tags")" ]; then
-  current=$(oras_get "$work/current" ":$moving")
-  # Immutable tags with a seq above TAG_SEQ, highest first. Each line is
-  # "<seq padded to 18 digits> <tag>"; the marker line "<TAG_SEQ> ~" sorts
-  # after every tag of the same seq, so the lines below it are higher.
-  { sed -n "s/^\\($moving-\\([0-9]\\{1,18\\}\\)-[0-9a-f]\\{7,40\\}\\)\$/\\2 \\1/p" "$work/tags"
-    echo "$seq ~"; } |
-    sed -e ':pad' -e 's/^[0-9]\{1,17\} /0&/' -e 't pad' | sort |
-    sed -n '/ ~$/,$p' | sed 1d | sort -r >"$work/newer"
-  while read -r _ newer; do
-    # shellcheck disable=SC2086
-    d=$(oras resolve ${ORAS_FLAGS-} "$repo:$newer") || { err "can't resolve $repo:$newer"; exit 2; }
-    if [ "$d" = "$current" ]; then
-      newer_seq=${newer#"$moving"-}
-      say "$moving points to $newer, seq ${newer_seq%-*} is above $seq; nothing pushed"
-      exit 0
-    fi
-  done <"$work/newer"
-  if same "$work/current"; then
+if [ -n "$current" ]; then
+  # Find the immutable tag MOVING_TAG points to, highest seq first.
+  sed -n "s/^\\($moving-\\([0-9]\\{1,18\\}\\)-[0-9a-f]\\{7,40\\}\\)\$/\\2 \\1/p" "$work/tags" | pad | sort -r >"$work/candidates"
+  found="" found_seq=""
+  while read -r s c; do
+    d=$(resolve ":$c")
+    if [ "$d" = "$current" ]; then found=$c found_seq=$s; break; fi
+  done <"$work/candidates"
+  if [ -z "$found" ]; then
+    err "$moving points to $current, which no $moving-<seq>-<rev> tag names; find out who moved it before publishing"
+    exit 1
+  fi
+  ours=$(printf '%s .\n' "$seq" | pad) ours=${ours% .}
+  if [ "$found_seq" != "$ours" ] && [ "$(printf '%s\n%s\n' "$found_seq" "$ours" | sort | sed -n '$p')" = "$found_seq" ]; then
+    found_num=${found#"$moving"-}
+    say "$moving points to $found, seq ${found_num%-*} is above $seq; nothing pushed"
+    exit 0
+  fi
+  if same "$current"; then
     say "$repo:$moving already holds this tree; nothing pushed"
     exit 0
   fi
 fi
 
 if [ -n "$(sed -n "/^$tag\$/p" "$work/tags")" ]; then
-  # An earlier run pushed the tag but didn't move MOVING_TAG. Finish it, as
-  # long as the tag holds this tree: immutable tags are never pushed twice.
-  digest=$(oras_get "$work/existing" ":$tag")
-  same "$work/existing" || { err "$repo:$tag exists and holds another tree"; exit 1; }
-  say "$repo:$tag exists with this tree; moving $moving to it"
+  # An earlier run pushed the tag but didn't move MOVING_TAG. Finish it if
+  # the tag holds this tree: an immutable tag is never pushed twice.
+  digest=$(resolve ":$tag")
+  same "$digest" || { err "$repo:$tag exists and holds another tree"; exit 1; }
+  say "$repo:$tag exists with this tree"
 else
   # shellcheck disable=SC2086
-  (cd "$work/tree" && oras push ${ORAS_FLAGS-} "$repo:$tag" ".:$layer_type" >/dev/null) ||
+  digest=$(cd "$work/tree" && oras push ${ORAS_FLAGS-} --format 'go-template={{.digest}}' "$repo:$tag" ".:$layer_type") ||
     { err "can't push $repo:$tag"; exit 2; }
-  # shellcheck disable=SC2086
-  digest=$(oras resolve ${ORAS_FLAGS-} "$repo:$tag") || { err "can't resolve $repo:$tag"; exit 2; }
+  is_digest "$digest" || { err "oras push printed something other than a sha256 digest"; exit 2; }
+  say "pushed $repo:$tag"
 fi
+
+# Without a lock, this is the last chance to notice another job.
+now=$(moving_digest)
+[ "$now" = "$current" ] || { err "$moving moved while this job ran: another job published; retry"; exit 1; }
 # shellcheck disable=SC2086
 oras tag ${ORAS_FLAGS-} "$repo@$digest" "$moving" >/dev/null || { err "can't move $moving to $repo:$tag"; exit 2; }
-say "pushed $repo:$tag and moved $moving to it"
+say "moved $moving to $repo:$tag"
 printf 'TAG=%s\nDIGEST=%s\n' "$tag" "$digest"

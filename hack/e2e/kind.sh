@@ -245,9 +245,11 @@ setup() {
   in_node sed -i -e "s|__CONFIG_REPO__|$repo/app-config|" "$node_dir/gitops/configupdater/dev.yaml"
   in_node sed -i -e "s|image: registry.k8s.io/pause:3.10|image: $E2E_IMAGE|" "$node_dir/gitops/base/deployment.yaml"
 
-  log "pushing the base tree to $repo/gitops:dev"
+  # As seq 0, so tag dev points to an immutable tag, as publish-oci.sh needs.
+  log "pushing the base tree to $repo/gitops:dev-0-$e2e_rev and tagging it dev"
   in_node sh -c 'cd "$1" && oras push --plain-http "$2" .:application/vnd.oci.image.layer.v1.tar+gzip >/dev/null' \
-    sh "$node_dir/gitops" "$repo/gitops:dev"
+    sh "$node_dir/gitops" "$repo/gitops:dev-0-$e2e_rev"
+  in_node oras tag --plain-http "$repo/gitops:dev-0-$e2e_rev" dev >/dev/null
   digest=$(in_node oras resolve --plain-http "$repo/gitops:dev")
   matches 'sha256:[0-9a-f]{64}' "$digest" || fail "oras resolve returned '$digest', not a digest"
 
@@ -281,10 +283,11 @@ push_appconfig() {
 }
 
 # ci SCRIPT ARG... runs examples/ci/SCRIPT.sh in the node the way a CI job
-# does, with this run's configupdater first on PATH.
+# does, with this run's configupdater first on PATH. The node has no git, so
+# publish-oci.sh runs with PUBLISH_WITHOUT_GIT=1 and copies the whole tree.
 ci() {
   ci_script=$1; shift
-  in_node sh -c 'd=$1 s=$2; shift 2; PATH=$d:$PATH ORAS_FLAGS=--plain-http exec sh "$d/ci/$s.sh" "$@"' \
+  in_node sh -c 'd=$1 s=$2; shift 2; PATH=$d:$PATH ORAS_FLAGS=--plain-http PUBLISH_WITHOUT_GIT=1 exec sh "$d/ci/$s.sh" "$@"' \
     sh "$node_dir" "$ci_script" "$@"
 }
 render_newest() { ci render-newest "$repo/app-config" dev "$node_dir/gitops" "$node_dir/gitops/configupdater/dev.yaml"; }
@@ -329,8 +332,9 @@ publish() {
   pub_out=$(render_newest) || { pub_rc=$?; show "$pub_out"; fail "render-newest.sh exited $pub_rc"; }
   show "$pub_out"
   expect "render-newest.sh TAG" "$pub_tag" "$(field TAG "$pub_out")"
+  expect "render-newest.sh SEQ" "$1" "$(field SEQ "$pub_out")"
   expect "render-newest.sh DIGEST" "$pub_cfg" "$(field DIGEST "$pub_out")"
-  pub_out=$(publish_oci "$1") || { pub_rc=$?; show "$pub_out"; fail "publish-oci.sh exited $pub_rc"; }
+  pub_out=$(publish_oci "$(field SEQ "$pub_out")") || { pub_rc=$?; show "$pub_out"; fail "publish-oci.sh exited $pub_rc"; }
   show "$pub_out"
   pub_digest=$(resolve gitops:dev)
   expect "digest of tag dev" "$(resolve "gitops:$pub_tag")" "$pub_digest"
