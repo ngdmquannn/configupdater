@@ -1,0 +1,45 @@
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: ConfigUpdater
+metadata:
+  name: shop-prod
+  namespace: configupdater-system
+spec:
+  source:
+    repository: registry.example.com/shop/shop-config
+    tagPattern: '^release-(?P<seq>[0-9]+)-(?P<rev>[0-9a-f]{8})$'
+    credentials:
+      secretRef:
+        name: registry-pull
+  environment: prod
+  writeBack:
+    repository: https://git.example.com/shop/shop-gitops.git
+    branch: prod
+    # prod also matches the controller's protectedBranches, so this would be
+    # enforced even if the field said Direct.
+    mode: PullRequest
+    pullRequest:
+      provider: GitLab
+      labels: ["configupdater"]
+    credentials:
+      secretRef:
+        name: shop-gitops-write
+  policy:
+    # Deny by default: only these names can be set at all.
+    allowFlags: ["checkout-v2", "recommendations", "cart-ttl", "email-batch-size"]
+    allowEnv: ["FEATURE_*"]
+  targets:
+    - path: overlays/prod
+      workloads:
+        - kind: Deployment
+          name: shop-api
+          container: api
+          render:
+            argTemplate: ["-{name}={value}"]   # Go flag package
+          schemaCheck: Enforce
+        - kind: Deployment
+          name: shop-worker
+          container: worker
+          render:
+            argTemplate: ["-{name}={value}"]   # Go flag package
+          schemaCheck: Enforce
+  interval: 5m

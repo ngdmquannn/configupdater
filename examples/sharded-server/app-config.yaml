@@ -1,0 +1,30 @@
+# Lives at the root of the server repository and is owned by its developers.
+#
+# This server reads its runtime variables only from repeated
+# `--var NAME=value` arguments, so every variable has to appear in the
+# container args, including the ones whose values come from a secret.
+#
+#   flags        value is here; for application switches and tunables
+#   passthrough  value already exists in the pod (envFrom a secret); only the
+#                name is listed, rendered as NAME=$(NAME)
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: AppConfig
+
+workloads:
+  server:
+    flags:
+      ARENA_ENV: dev
+      ARENA_CHEATS: "on"          # the server treats only "on" as enabled
+      ARENA_LOADTEST: "off"
+      ARENA_MATCH_TIMEOUT_MS: "3000"
+    passthrough:
+      - ARENA_PAYMENT_KEY
+      - ARENA_SHARD_ID            # differs per shard; set in each shard's secret
+
+overrides:
+  prod:
+    server:
+      flags:
+        ARENA_ENV: prod
+        ARENA_CHEATS: "off"
+        ARENA_MATCH_TIMEOUT_MS: "5000"

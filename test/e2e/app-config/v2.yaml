@@ -1,0 +1,8 @@
+# The second AppConfig the e2e pushes, as tag dev-2-<rev>.
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: AppConfig
+
+workloads:
+  app:
+    flags:
+      e2e-message: v2

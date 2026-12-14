@@ -1,0 +1,42 @@
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: ConfigUpdater
+metadata:
+  name: arena-dev
+  namespace: configupdater-system
+spec:
+  source:
+    repository: registry.example.com/game/arena-config
+    # CI pushes dev-<pipeline counter>-<short sha>; the highest counter wins.
+    tagPattern: '^dev-(?P<seq>[0-9]+)-(?P<rev>[0-9a-f]{8})$'
+    credentials:
+      secretRef:
+        name: registry-pull
+  environment: dev
+  writeBack:
+    repository: https://git.example.com/game/arena-gitops.git
+    branch: dev
+    mode: Direct
+    credentials:
+      secretRef:
+        name: arena-gitops-write
+  policy:
+    allowFlags: ["ARENA_*"]
+    denyFlags: ["ARENA_SHARD_ID", "*_KEY", "*_SECRET", "*_URL"]
+    # Only these keys of the shard secret can reach the application. The
+    # database URL and server keys in the same secret cannot.
+    allowPassthrough: ["ARENA_PAYMENT_KEY", "ARENA_SHARD_ID"]
+  targets:
+    # Every shard-N directory is a target; new shards are picked up as long as
+    # their kustomization lists `components: [app-config]`.
+    - path: "shard-*"
+      workloads:
+        - kind: Deployment
+          nameSelector: "shard-*"
+          container: server
+          render:
+            as: Args
+            argTemplate: ["--var", "{name}={value}"]
+          # The server ignores unknown variables, so a mismatch is reported
+          # but does not block.
+          schemaCheck: Warn
+  interval: 2m

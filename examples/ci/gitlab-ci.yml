@@ -1,0 +1,126 @@
+# Jobs to add to an application's .gitlab-ci.yml.
+#
+# CONFIG_REPO               OCI repository for app-config artifacts; turn on tag
+#                           immutability for it in your registry
+# IMAGE                     image repository built by the existing build job
+# ENV_PREFIX                publishing stream for config tags: dev, release, ...
+# CONFIGUPDATER_URL         release archive that contains the configupdater CLI
+# CONFIGUPDATER_SHA256      SHA-256 of that archive, from the release's checksums
+# CONFIG_REGISTRY_USER/_PASSWORD  push access to CONFIG_REPO only
+# IMAGE_REGISTRY_USER/_PASSWORD   push access to IMAGE, to attach the flag schema
+#
+# Optional, for trigger-render (see gitlab-render.yml):
+# RENDER_TRIGGER_TOKEN      pipeline trigger token of the GitOps project
+# GITOPS_PROJECT_ID         numeric ID of the GitOps project
+# GITOPS_BRANCH             branch its render jobs run on (main)
+#
+# Mark all credentials protected and masked, so only protected branches can
+# publish.
+
+variables:
+  # Pin images by digest: these jobs see registry credentials.
+  ORAS_IMAGE: ghcr.io/oras-project/oras:v1.3.0@sha256:6ce045ce069a89934d6666b8b49f9c4c0145201bd6de6dbe2aee267814c55468
+  ALPINE_IMAGE: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+  APPCONFIG_TYPE: application/vnd.ngdmquannn.configupdater.appconfig.v1+yaml
+  FLAGSCHEMA_TYPE: application/vnd.ngdmquannn.configupdater.flagschema.v1+json
+
+# Download the CLI and check it before extracting anything.
+.configupdater-cli:
+  image: $ALPINE_IMAGE
+  before_script:
+    - apk add --no-cache curl jq
+    - curl -fsSL -o /tmp/configupdater.tar.gz "$CONFIGUPDATER_URL"
+    - echo "$CONFIGUPDATER_SHA256  /tmp/configupdater.tar.gz" | sha256sum -c -
+    - tar -xzf /tmp/configupdater.tar.gz -C /usr/local/bin configupdater
+
+# The existing build job runs only when code changes. GitLab rules have no
+# negation, so list the code paths instead of excluding app-config.yaml.
+#
+# It pushes the image under a tag your image updater ignores, such as
+# build-$CI_COMMIT_SHA, so nothing deploys it before the flag schema is checked.
+# It must also hand two things to the jobs below:
+#   - the binary, as an artifact (bin/shop-api)
+#   - the pushed digest: echo "IMAGE_DIGEST=$digest" >> build.env, with
+#     `artifacts: reports: dotenv: build.env`
+build-image:
+  rules:
+    - changes: [cmd/**/*, internal/**/*, go.mod, go.sum, Dockerfile]
+
+# Every change to app-config.yaml gets the validation rules applied, even
+# when no image is built.
+lint-app-config:
+  extends: .configupdater-cli
+  stage: test
+  rules:
+    - changes: [app-config.yaml]
+  script:
+    - configupdater lint app-config.yaml
+
+# Build the flag schema from the new binary and check app-config.yaml against
+# it before the image gets a deployable tag. This catches a flag that was
+# removed from the code but is still set in app-config.yaml.
+flag-schema:
+  extends: .configupdater-cli
+  stage: test
+  needs: [build-image]
+  rules:
+    - changes: [cmd/**/*, internal/**/*, go.mod, go.sum, Dockerfile]
+  script:
+    # Flags come from the binary's -help output. Go has no registry of the
+    # environment variables a program reads, so list those explicitly.
+    - >
+      ./bin/shop-api -help 2>&1
+      | sed -nE 's/^  -([A-Za-z0-9._-]+).*/\1/p'
+      | jq -R . | jq -s --argjson env '["FEATURE_GIFT_CARDS"]' '{flags: ., env: $env}'
+      > flagschema.json
+    - configupdater lint --schema flagschema.json --container api app-config.yaml
+  artifacts:
+    paths: [flagschema.json]
+
+attach-flag-schema:
+  stage: publish
+  image: $ORAS_IMAGE
+  needs: [build-image, flag-schema]
+  rules:
+    - if: $CI_COMMIT_REF_PROTECTED == "true"
+      changes: [cmd/**/*, internal/**/*, go.mod, go.sum, Dockerfile]
+  script:
+    - printf '%s' "$IMAGE_REGISTRY_PASSWORD" | oras login "$REGISTRY_HOST" -u "$IMAGE_REGISTRY_USER" --password-stdin
+    # Attach to the digest, not a tag: a tag can move, the digest can't.
+    - oras attach "$IMAGE@$IMAGE_DIGEST"
+        --artifact-type "$FLAGSCHEMA_TYPE"
+        "flagschema.json:$FLAGSCHEMA_TYPE"
+    # Only now does the image get a tag the image updater picks up.
+    - oras tag "$IMAGE@$IMAGE_DIGEST" "${ENV_PREFIX}-${CI_COMMIT_SHORT_SHA}"
+
+publish-app-config:
+  stage: publish
+  image: $ORAS_IMAGE
+  needs: [lint-app-config]
+  rules:
+    - if: $CI_COMMIT_REF_PROTECTED == "true"
+      changes: [app-config.yaml]
+  script:
+    - printf '%s' "$CONFIG_REGISTRY_PASSWORD" | oras login "$REGISTRY_HOST" -u "$CONFIG_REGISTRY_USER" --password-stdin
+    # CI_PIPELINE_IID increases monotonically per project; configupdater picks
+    # the highest value, so ordering never depends on client-side timestamps.
+    - oras push "$CONFIG_REPO:${ENV_PREFIX}-${CI_PIPELINE_IID}-${CI_COMMIT_SHORT_SHA}"
+        --artifact-type "$APPCONFIG_TYPE"
+        "app-config.yaml:$APPCONFIG_TYPE"
+
+# Optional: start the GitOps pipeline now instead of at its next schedule.
+# It passes no variables, and the GitOps project accepts none, so the token
+# can start the render jobs there but can't change what they do.
+trigger-render:
+  stage: publish
+  image: $ALPINE_IMAGE
+  needs: [publish-app-config]
+  rules:
+    - if: $CI_COMMIT_REF_PROTECTED == "true" && $RENDER_TRIGGER_TOKEN
+      changes: [app-config.yaml]
+  script:
+    - apk add --no-cache curl
+    # Read the token from a file, so it stays out of the argument list.
+    - printf '%s' "$RENDER_TRIGGER_TOKEN" > /tmp/trigger-token
+    - curl -fsS -o /dev/null -F "token=</tmp/trigger-token" --form-string "ref=$GITOPS_BRANCH"
+        "$CI_API_V4_URL/projects/$GITOPS_PROJECT_ID/trigger/pipeline"

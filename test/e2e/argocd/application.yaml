@@ -1,0 +1,26 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: __PREFIX__
+  namespace: __ARGOCD_NS__
+  labels:
+    app.kubernetes.io/managed-by: configupdater-e2e
+  # Deleting the Application deletes the Deployment it synced.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: __PREFIX__
+  source:
+    repoURL: oci://__REPO__/gitops
+    targetRevision: dev
+    path: __APP_PATH__
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: __PREFIX__
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    # A failed sync pins its revision; a few retries keep it from looping.
+    retry:
+      limit: 2

@@ -1,0 +1,18 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: __PREFIX__
+  namespace: __ARGOCD_NS__
+  labels:
+    app.kubernetes.io/managed-by: configupdater-e2e
+spec:
+  # Only this run's gitops repository: a prefix would also permit the
+  # app-config repository next to it. The script recreates it every run.
+  sourceRepos: ["oci://__REPO__/gitops"]
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: __PREFIX__
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment

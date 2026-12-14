@@ -1,0 +1,38 @@
+# The workload the kind e2e deploys. The pause image ignores its arguments,
+# so the test reads them back from the API instead of from the process.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: configupdater-e2e
+  labels:
+    app: configupdater-e2e
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: configupdater-e2e
+  template:
+    metadata:
+      labels:
+        app: configupdater-e2e
+    spec:
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65535
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: registry.k8s.io/pause:3.10
+          imagePullPolicy: IfNotPresent
+          # Owned by the platform team; app-config/ appends to these.
+          args: ["--v=2"]
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {memory: 16Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

@@ -1,0 +1,110 @@
+# Rendered to docs/assets/overview-{light,dark}.svg by docs/diagrams/render.sh.
+# render.sh swaps the vars below for the dark variant. Indigo marks the source
+# side, teal the deployment side.
+vars: {
+  group-fill: "#F5F7FC"
+  group-stroke: "#DCE2F2"
+  core: "#35508E"
+}
+direction: right
+style.fill: transparent
+
+classes: {
+  group: {
+    style: {
+      fill: ${group-fill}
+      stroke: ${group-stroke}
+      border-radius: 16
+      font-color: "#557DCE"
+      bold: true
+    }
+  }
+  file: {
+    shape: page
+    style: {
+      fill: "#FFFFFF"
+      stroke: "#557DCE"
+      font-color: "#202843"
+    }
+  }
+  artifact: {
+    style: {
+      fill: "#557DCE"
+      stroke: "#557DCE"
+      font-color: "#FFFFFF"
+      border-radius: 8
+    }
+  }
+  core: {
+    style: {
+      fill: ${core}
+      stroke: ${core}
+      font-color: "#FFFFFF"
+      border-radius: 14
+      font-size: 18
+      bold: true
+    }
+  }
+  deploy-file: {
+    shape: page
+    style: {
+      fill: "#E7FAF6"
+      stroke: "#14C5AC"
+      font-color: "#0B5E52"
+    }
+  }
+  deploy: {
+    style: {
+      fill: "#0FA58F"
+      stroke: "#0FA58F"
+      font-color: "#FFFFFF"
+      border-radius: 14
+      font-size: 16
+      bold: true
+    }
+  }
+  flow: {
+    style: {
+      stroke: "#557DCE"
+      stroke-width: 2
+      font-size: 15
+      font-color: "#6B7699"
+    }
+  }
+  flow-deploy: {
+    style: {
+      stroke: "#14C5AC"
+      stroke-width: 2
+      font-size: 15
+      font-color: "#6B7699"
+    }
+  }
+}
+
+app: Application repo {
+  class: group
+  config: app-config.yaml {class: file}
+  code: source code {class: file}
+}
+
+registry: OCI registry {
+  class: group
+  artifact: app-config artifact {class: artifact}
+  image: image + flag schema {class: artifact}
+}
+
+cu: "ConfigUpdater\npolicy + schema check" {class: core}
+
+gitops: GitOps repo {
+  class: group
+  component: "<dir>/app-config/" {class: deploy-file}
+}
+
+engine: Argo CD / Flux {class: deploy}
+
+app.config -> registry.artifact: oras push {class: flow}
+app.code -> registry.image: CI build {class: flow}
+registry.artifact -> cu {class: flow}
+registry.image -> cu: schema {class: flow}
+cu -> gitops.component: commit or MR {class: flow-deploy}
+gitops.component -> engine: sync {class: flow-deploy}
