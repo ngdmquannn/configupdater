@@ -25,9 +25,19 @@
 # A case is a function named case_<name> in the Cases section, listed in
 # all_cases. It can use the helpers below and fails the run by calling fail.
 # Cases run in the order E2E_CASES lists them (all_cases by default), each
-# from the state the one before left, so all_cases is in dependency order.
-# A case that leaves Argo CD unable to sync goes last and says so. Cases share
-# one shell: name a case's variables after it (publish_tag in case_publish).
+# from the state the one before left, so all_cases is in dependency order:
+#   publish    v1 as seq 1; every later case needs it
+#   update     v2 as seq 2
+#   denied     a denied flag as seq 3 is rejected; v2 as seq 4 rolls forward
+#   unchanged  a second run of the same AppConfig pushes nothing
+#   ordering   seqs 9, 10 and a late 3 render 10; seq 3 never moves dev
+#   tie        two tags with seq 11 are rejected; v2 as seq 12 rolls forward
+# Each case leaves Argo CD synced to a newer seq than it found, so the next
+# can publish. A case that leaves Argo CD unable to sync goes last and says
+# so. Cleanup on exit proves that only names outside this run remain: every
+# owned name is NotFound and the other names match the snapshot taken before
+# setup. Cases share one shell: name a case's variables after it
+# (denied_args in case_denied).
 # shellcheck disable=SC2016 # the sh -c scripts expand their own arguments
 set -eu
 
@@ -76,11 +86,12 @@ conditions() {
     'jsonpath={range .status.conditions[*]}{.type}: {.message}{"\n"}{end}{.status.operationState.message}' >&2 || true
 }
 
-# wait_synced DIGEST waits until Argo CD has synced DIGEST and the app is
-# Healthy. Health alone says Healthy before anything deploys. A failed read
+# wait_synced DIGEST [DEADLINE] waits until Argo CD has synced DIGEST and
+# the app is Healthy, until DEADLINE in seconds since the epoch (E2E_TIMEOUT
+# from now). Health alone says Healthy before anything deploys. A failed read
 # is retried until the deadline; a failed sync or Degraded health stops it.
 wait_synced() {
-  want="Synced $1 Succeeded Healthy" last="" deadline=$(($(date +%s) + E2E_TIMEOUT))
+  want="Synced $1 Succeeded Healthy" last="" deadline=${2:-$(($(date +%s) + E2E_TIMEOUT))}
   while :; do
     got=$(app_state) || got="could not read the Application"
     [ "$got" != "$want" ] || break
@@ -295,9 +306,20 @@ render_newest() { ci render-newest "$repo/app-config" dev "$node_dir/gitops" "$n
 publish_oci() { ci publish-oci "$node_dir/gitops" "$repo/gitops" dev "$1" "${2:-$e2e_rev}"; }
 
 # sync_to DIGEST makes Argo CD re-read tag dev and waits for the rollout.
+# Argo CD removes the refresh annotation once it has re-read the tag, so a
+# DIGEST that didn't change is checked against a fresh read, not an old one.
+# The refresh and the sync share one deadline, E2E_TIMEOUT from now.
 sync_to() {
   kn -n "$E2E_ARGOCD_NS" annotate "$app" "$E2E_PREFIX" argocd.argoproj.io/refresh=hard --overwrite >/dev/null
-  wait_synced "$1"
+  sync_deadline=$(($(date +%s) + E2E_TIMEOUT))
+  while :; do
+    sync_ann=$(kn -n "$E2E_ARGOCD_NS" get "$app" "$E2E_PREFIX" \
+      -o 'jsonpath={.metadata.annotations.argocd\.argoproj\.io/refresh}') || fail "can't read $app/$E2E_PREFIX"
+    [ -n "$sync_ann" ] || break
+    [ "$(date +%s)" -lt "$sync_deadline" ] || fail "Argo CD didn't refresh within ${E2E_TIMEOUT}s"
+    sleep 1
+  done
+  wait_synced "$1" "$sync_deadline"
   kn -n "$E2E_PREFIX" rollout status deployment/configupdater-e2e --timeout=60s >/dev/null || fail "rollout did not finish"
 }
 
@@ -327,6 +349,12 @@ check_artifact() {
 # and checks that Argo CD rolls out the published tree with args JSON.
 publish() {
   push_appconfig "$2" "$1"
+  roll_out "$1" "$3"
+}
+
+# roll_out SEQ JSON runs both scripts, which must pick AppConfig
+# dev-SEQ-<rev>, and checks that Argo CD rolls out the tree with args JSON.
+roll_out() {
   pub_tag=dev-$1-$e2e_rev
   pub_cfg=$(resolve "app-config:$pub_tag")
   pub_out=$(render_newest) || { pub_rc=$?; show "$pub_out"; fail "render-newest.sh exited $pub_rc"; }
@@ -341,12 +369,62 @@ publish() {
   [ "$pub_digest" != "$digest" ] || fail "tag dev didn't move"
   sync_to "$pub_digest"
   digest=$pub_digest
-  expect_args "$3"
+  expect_args "$2"
   check_artifact "$pub_tag"
 }
 
+# expect_in WHAT NEEDLE TEXT checks that TEXT contains NEEDLE.
+expect_in() {
+  case $3 in *"$2"*) log "ok: $1 says '$2'" ;; *) show "$3"; fail "$1 doesn't say '$2'" ;; esac
+}
+# tags REPO prints the tags of the run's REPO, app-config or gitops, sorted.
+# Call it in an assignment, so set -e stops the run when oras fails.
+tags() {
+  tags_out=$(in_node oras repo tags --plain-http "$repo/$1") && [ -n "$tags_out" ] || fail "can't list the tags of $repo/$1"
+  printf '%s\n' "$tags_out" | sort
+}
+# tree_sum prints one hash of every file in the node's GitOps checkout.
+tree_sum() {
+  in_node sh -c 'cd "$1" && find . -type f ! -path "./.git/*" -exec sha256sum {} + | sort | sha256sum | cut -d" " -f1' sh "$node_dir/gitops"
+}
+
+# expect_unpublished TAGS checks that the gitops repository still has
+# exactly TAGS and that tag dev still points to $digest.
+expect_unpublished() {
+  unpub_now=$(tags gitops)
+  if [ "$unpub_now" != "$1" ]; then
+    log "gitops tags before:"; show "$1"; log "gitops tags now:"; show "$unpub_now"
+    fail "the gitops tags changed"
+  fi
+  log "ok: gitops tags unchanged ($(printf '%s\n' "$1" | wc -l | tr -d ' ') tags)"
+  expect "digest of tag dev" "$digest" "$(resolve gitops:dev)"
+}
+
+# expect_rejected NEEDLE runs render-newest.sh, which must exit exactly 1,
+# say NEEDLE and leave the checkout as it was. A CI job stops there, so
+# nothing publishes; the gitops tags and tag dev must not change.
+expect_rejected() {
+  rej_tags=$(tags gitops)
+  rej_tree=$(tree_sum)
+  rej_out=$(render_newest 2>&1) && rej_rc=0 || rej_rc=$?
+  show "$rej_out"
+  expect "render-newest.sh exit status" 1 "$rej_rc"
+  expect_in "render-newest.sh" "$1" "$rej_out"
+  expect "hash of the GitOps checkout" "$rej_tree" "$(tree_sum)"
+  expect_unpublished "$rej_tags"
+}
+
+# render_tag TAG renders AppConfig TAG into the node's checkout directly, as
+# a job that started before a newer tag was pushed would have.
+render_tag() {
+  in_node sh -c 'set -eu; d=$(mktemp -d); trap "rm -rf \"$d\"" EXIT
+    dg=$(oras resolve --plain-http "$1:$2"); oras pull --plain-http -o "$d" "$1@$dg" >/dev/null
+    "$3/configupdater" render --config "$3/gitops/configupdater/dev.yaml" --gitops "$3/gitops" \
+      --source "$1:$2" --digest "$dg" "$d/app-config.yaml"' sh "$repo/app-config" "$1" "$node_dir" >&2
+}
+
 # Cases. Add case_<name> functions here and their names to all_cases.
-all_cases="publish update"
+all_cases="publish update denied unchanged ordering tie"
 
 # case_publish renders v1 into a checkout that has a .git directory, as a CI
 # checkout does, and publishes it.
@@ -359,6 +437,63 @@ case_publish() {
 # case_update publishes v2 over v1.
 case_update() {
   publish 2 "$root/test/e2e/app-config/v2.yaml" '["--v=2","--e2e-message=v2"]'
+}
+
+# case_denied pushes a flag the policy denies. Render refuses it, nothing
+# publishes, and Argo CD keeps running what it ran before.
+case_denied() {
+  denied_args=$(deploy_field '{.spec.template.spec.containers[?(@.name=="app")].args}')
+  push_appconfig "$root/test/e2e/app-config/denied.yaml" 3
+  expect_rejected "e2e-secret-token: denied by the ConfigUpdater policy"
+  sync_to "$digest"
+  expect_args "$denied_args"
+  publish 4 "$root/test/e2e/app-config/v2.yaml" '["--v=2","--e2e-message=v2"]'
+}
+
+# case_unchanged runs the job again with no new AppConfig: render writes
+# nothing new and publish-oci.sh pushes nothing.
+case_unchanged() {
+  unchanged_tags=$(tags gitops)
+  unchanged_out=$(render_newest) || { unchanged_rc=$?; show "$unchanged_out"; fail "render-newest.sh exited $unchanged_rc"; }
+  show "$unchanged_out"
+  expect_in "render-newest.sh" "dev/app-config: unchanged" "$unchanged_out"
+  unchanged_out=$(publish_oci "$(field SEQ "$unchanged_out")") ||
+    { unchanged_rc=$?; show "$unchanged_out"; fail "publish-oci.sh exited $unchanged_rc"; }
+  show "$unchanged_out"
+  expect_in "publish-oci.sh" "already holds this tree; nothing pushed" "$unchanged_out"
+  expect "TAG= of publish-oci.sh" "" "$(field TAG "$unchanged_out")"
+  expect_unpublished "$unchanged_tags"
+}
+
+# case_ordering pushes seqs 9 and 10, then a late 3 from a slow pipeline.
+# The job renders 10. Then a job that rendered the late 3 publishes, and
+# tag dev stays on 10.
+case_ordering() {
+  push_appconfig "$root/test/e2e/app-config/v2.yaml" 9
+  push_appconfig "$root/test/e2e/app-config/v1.yaml" 10
+  push_appconfig "$root/test/e2e/app-config/v2.yaml" 3 3333333
+  roll_out 10 '["--v=2","--e2e-message=v1"]'
+
+  ordering_tags=$(tags gitops)
+  render_tag dev-3-3333333 || fail "render of dev-3-3333333 failed"
+  ordering_out=$(publish_oci 3 3333333) || { ordering_rc=$?; show "$ordering_out"; fail "publish-oci.sh exited $ordering_rc"; }
+  show "$ordering_out"
+  expect_in "publish-oci.sh" "seq 10 is above 3; nothing pushed" "$ordering_out"
+  expect "TAG= of publish-oci.sh" "" "$(field TAG "$ordering_out")"
+  expect_unpublished "$ordering_tags"
+  # Put the checkout back to seq 10 for the next case.
+  ordering_out=$(render_newest) || { ordering_rc=$?; show "$ordering_out"; fail "render-newest.sh exited $ordering_rc"; }
+  expect "render-newest.sh TAG" "dev-10-$e2e_rev" "$(field TAG "$ordering_out")"
+}
+
+# case_tie pushes two tags with the highest seq, 11, and different revs.
+# Render-newest.sh can't tell which is newer and refuses both; seq 12 then
+# rolls forward.
+case_tie() {
+  push_appconfig "$root/test/e2e/app-config/v1.yaml" 11 1111111
+  push_appconfig "$root/test/e2e/app-config/v2.yaml" 11 2222222
+  expect_rejected "two tags have the highest seq"
+  publish 12 "$root/test/e2e/app-config/v2.yaml" '["--v=2","--e2e-message=v2"]'
 }
 
 # is_case NAME: NAME is listed in all_cases and case_NAME is a shell function.
