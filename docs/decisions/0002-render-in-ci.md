@@ -53,7 +53,7 @@ The AGENTS.md drift list holds in full for the merge request flavor, because a p
 - **Write-back target**: `render` writes only `<dir>/app-config/` as a Kustomize Component, and the artifact carries that tree. Helm values stay planned for `v1beta1` and Docker Compose stays out of scope.
 - **Deny-by-default and the base manifest**: `render` applies the same validation rules and policy, and on any problem the job publishes nothing. A direct push with the credential bypasses both.
 - **Ordering**: the job picks the tag by numeric `seq`, never by timestamp or push order.
-- **Protected branches and merge request text**: the merge request flavor only opens merge requests from `configupdater/<name>`, with generated text. The OCI target deploys without a merge request, as described above.
+- **Protected branches and merge request text**: the merge request flavor only opens merge requests from `configupdater/<name>`, with generated text. The OCI target deploys without a merge request, as described above. The proposal's [Pull request mode](../proposals/0001-configupdater.md#pull-request-mode) says `configupdater/*` SHOULD be protected; GitLab Free can't limit it to the bot, and the GitHub example's `GITHUB_TOKEN` can't be its only writer (see [docs/ci.md](../ci.md#github-settings)).
 - **Naming**: unchanged.
 
 In the application-pipeline placement, the people the policy limits also edit the policy and hold the credential. Deny-by-default, base protection and "never updates images" become advisory there. In the GitOps-repository placement they hold only if the publish credential exists in that job alone.

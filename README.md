@@ -94,4 +94,5 @@ The docs go deeper on each part:
 - [The problem](docs/problem.md): where application-owned flags end up today, and what goes wrong
 - [Concepts](docs/concepts.md): AppConfig, ConfigUpdater, flag schema and guardrails
 - [FAQ](docs/faq.md): secrets, rollbacks, Helm and registries
+- [Render in CI](docs/ci.md): run lint and render from a CI job and publish to Argo CD, before the controller exists
 - [Proposal](docs/proposals/0001-configupdater.md): the full API, reconciliation and security model

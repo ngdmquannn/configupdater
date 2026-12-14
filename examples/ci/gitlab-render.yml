@@ -32,8 +32,15 @@
 # ConfigUpdater's metadata.name, merge request job).
 #
 # Project settings these jobs rely on:
-#   - PUBLISH_BRANCH is a protected branch, so only it sees the credentials;
-#     configupdater/* branches stay unprotected for the merge request job.
+#   - PUBLISH_BRANCH is a protected branch, so only it sees the credentials.
+#   - On Premium or Ultimate, protect configupdater/* with "Allowed to
+#     merge: No one", "Allowed to push and merge" set to the bot user of
+#     GITOPS_PUSH_TOKEN, and "Allowed to force push" on: each newer
+#     configuration replaces the branch.
+#   - On Free, leave configupdater/* unprotected. Free protects by role
+#     only, so every Developer could push there, and protected variables
+#     reach pipelines on protected branches: a Developer could push an
+#     edited .gitlab-ci.yml to configupdater/x and read them.
 #   - configupdater-dev and configupdater-prod are protected environments,
 #     which need GitLab Premium or Ultimate.
 #     Scope each credential to the one environment whose job needs it, so

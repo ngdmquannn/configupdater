@@ -15,7 +15,7 @@ For anything larger than a typo, open an issue before you send a pull request. T
 
 ## Running the e2e test
 
-`hack/e2e/kind.sh` runs the CLI against Argo CD on a local kind cluster. You need a kind cluster with Argo CD, a plain-HTTP OCI registry the node can reach, and `oras` 1.2 or later in the node image. Run it from the repository root:
+`hack/e2e/kind.sh` runs the CLI against Argo CD on a local kind cluster. You need a kind cluster with Argo CD, a plain-HTTP OCI registry the node can reach, and `oras` 1.2 or later in the node image. It last passed with Argo CD 3.6.3, Kubernetes 1.35 and `oras` 1.3.0. Run it from the repository root:
 
 ```sh
 hack/e2e/kind.sh run
