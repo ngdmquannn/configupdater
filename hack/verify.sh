@@ -5,11 +5,11 @@
 #   hack/verify.sh               # everything
 #   hack/verify.sh prose agents  # part of what the CI workflow runs
 #
-# Checks: go, lint, secrets, yaml, fixture, diagrams, architecture, prose, agents,
-# private-terms.
+# Checks: go, lint, secrets, yaml, fixture, scripts, diagrams, architecture,
+# prose, agents, private-terms.
 #
 # A check whose tool is missing is skipped with a warning (Go, golangci-lint,
-# gitleaks, PyYAML, kubectl or kustomize, d2). The private-terms check reads a local, never-committed list
+# gitleaks, PyYAML, kubectl or kustomize, shellcheck, d2). The private-terms check reads a local, never-committed list
 # of regular expressions from .git/info/private-terms, one per line.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -77,6 +77,20 @@ check_fixture() {
     if $build "$fixture" >/dev/null; then pass "$fixture builds"
     else bad "$fixture does not build"; fi
   done
+}
+
+check_scripts() {
+  echo "Shell scripts"
+  local scripts=(examples/ci/*.sh hack/e2e/kind.sh test/ci-scripts/run.sh test/ci-scripts/oras)
+  # CI must run shellcheck; only a local run may skip it.
+  if ! command -v shellcheck >/dev/null; then
+    if [ -n "${CI-}" ]; then bad "shellcheck not installed (required in CI)"
+    else warn "shellcheck not installed"; fi
+  elif shellcheck -s sh "${scripts[@]}"; then pass "shellcheck -s sh"
+  else bad "shellcheck found issues"; fi
+  # The examples/ci scripts against a stub oras; no cluster or registry.
+  if test/ci-scripts/run.sh; then pass "examples/ci scripts pass test/ci-scripts"
+  else bad "test/ci-scripts/run.sh failed"; fi
 }
 
 check_diagrams() {
@@ -171,7 +185,7 @@ check_private_terms() {
 }
 
 checks=("$@")
-[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml fixture diagrams architecture prose agents private-terms)
+[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml fixture scripts diagrams architecture prose agents private-terms)
 for check in "${checks[@]}"; do
   case $check in
     go) check_go ;;
@@ -179,6 +193,7 @@ for check in "${checks[@]}"; do
     secrets) check_secrets ;;
     yaml) check_yaml ;;
     fixture) check_fixture ;;
+    scripts) check_scripts ;;
     diagrams) check_diagrams ;;
     architecture) check_architecture ;;
     prose) check_prose ;;
