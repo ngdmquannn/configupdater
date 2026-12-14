@@ -121,7 +121,10 @@ check_agents() {
 
 check_private_terms() {
   echo "Private terms"
-  local terms_file=.git/info/private-terms rc
+  # A linked worktree has a .git file, not a directory; the list lives in the
+  # main repository, which --git-common-dir names in both cases.
+  local terms_file rc
+  terms_file="$(git rev-parse --git-common-dir)/info/private-terms"
   if [ ! -s "$terms_file" ]; then warn "no $terms_file file"; return; fi
   # Drop blank lines and comments: an empty pattern would match every line.
   terms=$(mktemp)
