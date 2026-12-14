@@ -26,3 +26,9 @@ What changes because of it, including what gets harder.
 ```
 
 Records are never deleted. To reverse one, write a new record and mark the old one as superseded.
+
+## Records
+
+Add a line here for each new record; `hack/verify.sh architecture` fails when one is missing:
+
+- [0001: Tighter validation rules](0001-tighter-validation-rules.md)
