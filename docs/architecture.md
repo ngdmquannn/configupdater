@@ -16,7 +16,7 @@ Each package does one job:
 - **`cmd/configupdater`**: the command line; `lint` and `render` read files, call the packages below and print problems
 - **`api/v1alpha1`**: the ConfigUpdater resource types, their defaults and their validation
 - **`internal/appconfig`**: parses `app-config.yaml` and merges an environment's overrides onto the workload defaults
-- **`internal/flagschema`**: reads the flag schema attached to an image and reports names the image doesn't declare
+- **`internal/flagschema`**: parses a flag schema JSON, the one CI attaches to an image, and reports names it doesn't declare
 - **`internal/validate`**: the validation rules that need only an AppConfig, such as reserved env names and credentials
 - **`internal/policy`**: checks flag, env and passthrough names against the allow and deny globs in the ConfigUpdater
 - **`internal/names`**: checks Kubernetes object names, which end up in file paths, patches and logs
@@ -37,29 +37,27 @@ Each package does one job:
 7. If nothing failed, the command builds each directory again with the rendered Component and checks the args and env arrived.
 8. `internal/component` writes `<target>/app-config/`, or with `--check` only reports which directories are out of date.
 
-Any problem stops the command before step 8, so it writes nothing. `configupdater lint` stops after step 2, and with `--schema` it also runs `internal/flagschema` on each environment.
+Any problem stops the command before step 8, so it writes nothing. `configupdater lint` runs only the AppConfig parts of steps 1 and 2. With `--schema` and `--container`, it also runs `internal/flagschema` on each environment.
 
 ## Where the controller plugs in
 
 The controller doesn't exist yet. It will run the same steps on a timer instead of from files on your laptop:
 
-- A registry client fetches the AppConfig artifact with the highest `seq` and the flag schema of each deployed image. It replaces the file reads in step 1 and feeds `internal/flagschema` in step 5.
-- A Git client clones the GitOps repository into a checkout for steps 3 to 7. After step 8 it commits the change, or opens a merge request for a protected branch.
+- A registry client fetches the AppConfig artifact with the highest `seq` and the flag schema of each deployed image. It replaces the file reads in step 1 and adds an `internal/flagschema` check to step 5.
+- A Git client clones the GitOps repository into a checkout for steps 3 to 7. After step 8 it commits the change if the tree changed, or updates a merge request when `writeBack.mode` is `PullRequest` or the branch is protected.
 - A reconciler calls the steps above and records the result in the ConfigUpdater status.
 
-The packages under `internal/` stay shared, so `render` keeps showing what the controller would commit. The [Reconciliation](proposals/0001-configupdater.md#reconciliation) section of the proposal has the full loop.
+The packages under `internal/` stay shared, so `render` shows what the controller would commit, except that it skips the schema check. The [Reconciliation](proposals/0001-configupdater.md#reconciliation) section of the proposal has the full loop.
 
 ## CI
 
 The lane at the bottom of the diagram shows the GitHub Actions workflows:
 
-- **CI**: on pull requests and on pushes to `develop`, `main` and `release`, runs the tests, golangci-lint, checks from `hack/verify.sh` and a commit message check
-- **Security**: CodeQL, govulncheck, dependency review and a full-history gitleaks scan, on the same events and weekly
+- **CI**: runs the tests, golangci-lint and `hack/verify.sh` checks on pull requests and on pushes to `develop`, `main` and `release`; checks commit messages on pull requests
+- **Security**: CodeQL, govulncheck and a full-history gitleaks scan on the same events and weekly; dependency review on pull requests
 - **Scorecard**: the OpenSSF supply-chain rating, on `develop` and weekly
 - **Release**: on a `vX.Y.Z` tag, builds the archives with goreleaser, writes an SBOM for each and signs the checksums with cosign
 
 ## Decisions
 
-[docs/decisions/](decisions/README.md) records every change to the proposal since it was written:
-
-- [0001: Tighter validation rules](decisions/0001-tighter-validation-rules.md)
+[docs/decisions/](decisions/README.md) lists every change to the proposal since it was written.

@@ -142,8 +142,8 @@ ci: CI on GitHub Actions {
   near: bottom-center
   grid-columns: 4
   grid-gap: 24
-  workflow: "CI, on pull request and push\nTest, Lint, Repo checks,\nCommit messages" {class: ci}
-  security: "Security, on pull request, push and weekly\nCodeQL, Govulncheck,\nDependency review, Gitleaks" {class: ci}
+  workflow: "CI, on pull request and push\nTest, Lint, Repo checks;\ncommit messages on pull requests" {class: ci}
+  security: "Security, on pull request, push and weekly\nCodeQL, Govulncheck, Gitleaks;\ndependency review on pull requests" {class: ci}
   scorecard: "Scorecard, on develop and weekly\nOpenSSF supply-chain rating" {class: ci}
   release: "Release, on a vX.Y.Z tag\ngoreleaser, SBOM, cosign" {class: ci}
 }
