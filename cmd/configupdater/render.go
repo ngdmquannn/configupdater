@@ -141,8 +141,9 @@ func unselected(cu *v1alpha1.ConfigUpdater, cfg *appconfig.AppConfig) []validate
 	var out []validate.Violation
 	for _, name := range slices.Sorted(maps.Keys(cfg.Workloads)) {
 		if !selected[name] {
-			out = append(out, validate.Violation{Workload: name, Rule: validate.RuleUnselected,
-				Message: "no workload in the ConfigUpdater selects this entry"})
+			// The entry lives in workloads, which lint labels "defaults".
+			out = append(out, validate.Violation{Environment: "defaults", Workload: name, Rule: validate.RuleUnselected,
+				Message: "no workload in the ConfigUpdater selects this container"})
 		}
 	}
 	return out

@@ -296,15 +296,16 @@ func TestRenderLimitsTargets(t *testing.T) {
 	}
 }
 
-// writeAppConfig writes the example app-config.yaml with extra appended.
-func writeAppConfig(t *testing.T, extra string) string {
+// writeAppConfig writes the example app-config.yaml, changed by edit, to a
+// temporary file.
+func writeAppConfig(t *testing.T, edit func(string) string) string {
 	t.Helper()
 	data, err := os.ReadFile(exampleAppConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "app-config.yaml")
-	if err := os.WriteFile(file, append(data, extra...), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte(edit(string(data))), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return file
@@ -312,16 +313,16 @@ func writeAppConfig(t *testing.T, extra string) string {
 
 func TestRenderReportsUnselectedConfiguration(t *testing.T) {
 	gitops := copyExample(t)
-	file := writeAppConfig(t, "")
-	data, _ := os.ReadFile(file)
-	withWorker := strings.Replace(string(data), "\noverrides:", "  worker:\n    flags:\n      QUEUE_DEPTH: \"8\"\n\noverrides:", 1)
-	if err := os.WriteFile(file, []byte(withWorker), 0o600); err != nil {
+	file := writeAppConfig(t, func(s string) string {
+		return strings.Replace(s, "\noverrides:", "  worker:\n    flags:\n      QUEUE_DEPTH: \"8\"\n\noverrides:", 1)
+	})
+	patch := filepath.Join(gitops, "shard-1", "app-config", "shard-1.server.patch.yaml")
+	before, err := os.ReadFile(patch)
+	if err != nil {
 		t.Fatal(err)
 	}
-	patch := filepath.Join(gitops, "shard-1", "app-config", "shard-1.server.patch.yaml")
-	before, _ := os.ReadFile(patch)
 	code, stdout, _ := runCmd(t, "render", "--config", exampleConfig, "--gitops", gitops, file)
-	if code != exitViolations || !strings.Contains(stdout, "app-config.yaml: dev/worker: no workload in the ConfigUpdater selects this entry") {
+	if code != exitViolations || !strings.Contains(stdout, "app-config.yaml: defaults/worker: no workload in the ConfigUpdater selects this container") {
 		t.Fatalf("exit %d, stdout %q; want the unselected entry reported", code, stdout)
 	}
 	if after, _ := os.ReadFile(patch); string(after) != string(before) {
@@ -331,12 +332,54 @@ func TestRenderReportsUnselectedConfiguration(t *testing.T) {
 
 func TestRenderLeavesOverrideOnlyKeysToUnknownWorkload(t *testing.T) {
 	gitops := copyExample(t)
-	file := writeAppConfig(t, "  dev:\n    worker:\n      flags:\n        QUEUE_DEPTH: \"8\"\n")
+	file := writeAppConfig(t, func(s string) string {
+		return s + "  dev:\n    worker:\n      flags:\n        QUEUE_DEPTH: \"8\"\n"
+	})
 	code, stdout, _ := runCmd(t, "render", "--config", exampleConfig, "--gitops", gitops, file)
 	if code != exitViolations || !strings.Contains(stdout, "dev/worker: override for a container that is not in workloads") {
 		t.Fatalf("exit %d, stdout %q; want the unknown-workload problem", code, stdout)
 	}
-	if strings.Contains(stdout, "selects this entry") {
+	if strings.Contains(stdout, "no workload in the ConfigUpdater selects") {
 		t.Errorf("stdout %q reports the override-only key twice", stdout)
+	}
+}
+
+func TestRenderWritesAnEmptyComponentForAnUnconfiguredTarget(t *testing.T) {
+	// A second target selects worker, which the AppConfig doesn't configure:
+	// its directory still gets a Component, with no patches.
+	gitops := copyExample(t)
+	files := map[string]string{
+		"tools/kustomization.yaml":            "apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: [deployment.yaml]\ncomponents: [app-config]\n",
+		"tools/app-config/kustomization.yaml": "apiVersion: kustomize.config.k8s.io/v1alpha1\nkind: Component\n",
+		"tools/deployment.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: tools}\nspec:\n  selector: {matchLabels: {app: tools}}\n" +
+			"  template:\n    metadata: {labels: {app: tools}}\n    spec:\n      containers:\n        - {name: worker, image: registry.example.com/game/worker:dev}\n",
+	}
+	for name, content := range files {
+		if err := os.MkdirAll(filepath.Join(gitops, filepath.Dir(name)), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(gitops, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(exampleConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(t.TempDir(), "configupdater.yaml")
+	two := strings.Replace(string(data), "  interval: 2m", "    - path: tools\n      workloads:\n        - {kind: Deployment, name: tools, container: worker}\n  interval: 2m", 1)
+	if err := os.WriteFile(cfg, []byte(two), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runCmd(t, "render", "--config", cfg, "--gitops", gitops, exampleAppConfig)
+	if code != exitOK {
+		t.Fatalf("exit %d\n%s%s", code, stdout, stderr)
+	}
+	k, err := os.ReadFile(filepath.Join(gitops, "tools", "app-config", "kustomization.yaml"))
+	if err != nil || !strings.Contains(string(k), "patches: []") {
+		t.Errorf("tools/app-config/kustomization.yaml should list no patches: %q %v", k, err)
+	}
+	if _, err := os.Stat(filepath.Join(gitops, "shard-1", "app-config", "shard-1.server.patch.yaml")); err != nil {
+		t.Errorf("shard-1 should keep its server patch: %v", err)
 	}
 }
