@@ -81,7 +81,7 @@ func renderCommand(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return usageErrorFor(stderr, "render", "%v", err)
 	}
-	problems := map[string][]validate.Violation{file: validate.AppConfig(cfg, env)}
+	problems := map[string][]validate.Violation{file: append(validate.AppConfig(cfg, env), unselected(cu, cfg)...)}
 	jobs, err := planJobs(cu, cfg.Merge(env), *gitops, checkout, problems)
 	if err != nil {
 		return usageErrorFor(stderr, "render", "%v", err)
@@ -125,6 +125,28 @@ func checkJobs(stdout, stderr io.Writer, gitops string, h component.Header, jobs
 		}
 	}
 	return code
+}
+
+// unselected reports AppConfig entries that no workload in the ConfigUpdater
+// selects. Render would never apply them, and the pod would stay healthy
+// without them. Keys that exist only in overrides are left to the
+// unknown-workload rule.
+func unselected(cu *v1alpha1.ConfigUpdater, cfg *appconfig.AppConfig) []validate.Violation {
+	selected := map[string]bool{}
+	for _, t := range cu.Spec.Targets {
+		for _, w := range t.Workloads {
+			selected[w.Container] = true
+		}
+	}
+	var out []validate.Violation
+	for _, name := range slices.Sorted(maps.Keys(cfg.Workloads)) {
+		if !selected[name] {
+			// The entry lives in workloads, which lint labels "defaults".
+			out = append(out, validate.Violation{Environment: "defaults", Workload: name, Rule: validate.RuleUnselected,
+				Message: "no workload in the ConfigUpdater selects this container"})
+		}
+	}
+	return out
 }
 
 // planJobs builds every target directory and works out its patches. Problems

@@ -35,6 +35,7 @@ Change a value in `app-config.yaml`, for example `ARENA_LOADTEST: "on"`, and run
 Before writing anything, `render` applies:
 
 - the rules from [`configupdater lint`](lint.md)
+- the selection: every key under `workloads` in `app-config.yaml` must name a container that a workload in the ConfigUpdater selects. An entry that nothing selects would never reach a pod, so `render` reports `defaults/worker: no workload in the ConfigUpdater selects this container`.
 - the `policy` in the ConfigUpdater: a flag or env name must match an allow glob and no deny glob, and a passthrough name must match `allowPassthrough`. Env globs ignore case, and deny globs also treat `-` and `_` alike.
 - the render settings: with `render.as: Env`, flags must be valid env names and passthrough isn't allowed; a value can't start with `-` when `argTemplate` gives it its own argument
 - the base manifest: a flag already in the base command or arguments is rejected. With a `--{name}` or `-{name}` template, `-name`, `--name`, `-name=value` and `-name value` all count; other templates are matched by their own shape. An env name already in the base container, or referenced there as `$(NAME)`, is rejected too.
