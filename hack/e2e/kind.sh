@@ -47,7 +47,11 @@ repo=$E2E_REGISTRY/$E2E_PREFIX/run-$E2E_RUN
 node_dir=/var/tmp/$E2E_PREFIX            # /tmp in the node is noexec
 app=applications.argoproj.io
 project=appprojects.argoproj.io
+appconfig_type=application/vnd.ngdmquannn.configupdater.appconfig.v1+yaml
+# The GitOps revision in published tags; any 7 to 40 hex digits will do.
+e2e_rev=$(git -C "$root" rev-parse --short=7 HEAD 2>/dev/null) || e2e_rev=0000000
 start=$(date +%s)
+# digest is what the dev tag points to: the base tree, then each publish.
 armed=0 host_tmp="" digest=""
 
 log() { printf '[e2e %4ss] %s\n' "$(($(date +%s) - start))" "$*"; }
@@ -233,6 +237,10 @@ setup() {
 
   docker cp -q "$host_tmp/configupdater" "$E2E_NODE:$node_dir/configupdater"
   docker cp -q "$host_tmp/gitops" "$E2E_NODE:$node_dir/gitops"
+  in_node mkdir "$node_dir/ci"
+  for f in render-newest publish-oci; do
+    docker cp -q "$root/examples/ci/$f.sh" "$E2E_NODE:$node_dir/ci/$f.sh"
+  done
   in_node "$node_dir/configupdater" render -h >/dev/null 2>&1 || fail "configupdater doesn't run in the node"
   in_node sed -i -e "s|__CONFIG_REPO__|$repo/app-config|" "$node_dir/gitops/configupdater/dev.yaml"
   in_node sed -i -e "s|image: registry.k8s.io/pause:3.10|image: $E2E_IMAGE|" "$node_dir/gitops/base/deployment.yaml"
@@ -255,8 +263,99 @@ setup() {
   expect "Deployment image" "$E2E_IMAGE" "$(deploy_field '{.spec.template.spec.containers[?(@.name=="app")].image}')"
 }
 
+# Helpers for the cases.
+
+resolve() { in_node oras resolve --plain-http "$repo/$1"; }
+# field NAME TEXT prints the value of the NAME= line in TEXT.
+field() { printf '%s\n' "$2" | sed -n "s/^$1=//p"; }
+show() { printf '%s\n' "$1" | sed 's/^/    /' >&2; }
+
+# push_appconfig FILE SEQ [REV] pushes FILE as app-config.yaml, tagged
+# dev-SEQ-REV, to the run's app-config repository, as the application CI does.
+push_appconfig() {
+  log "pushing $(basename "$1") as $repo/app-config:dev-$2-${3:-$e2e_rev}"
+  in_node sh -c 'set -eu; d=$(mktemp -d); trap "rm -rf \"$d\"" EXIT
+    cat >"$d/app-config.yaml"; cd "$d"
+    oras push --plain-http --artifact-type "$2" "$1" "app-config.yaml:$2" >/dev/null' \
+    sh "$repo/app-config:dev-$2-${3:-$e2e_rev}" "$appconfig_type" <"$1"
+}
+
+# ci SCRIPT ARG... runs examples/ci/SCRIPT.sh in the node the way a CI job
+# does, with this run's configupdater first on PATH.
+ci() {
+  ci_script=$1; shift
+  in_node sh -c 'd=$1 s=$2; shift 2; PATH=$d:$PATH ORAS_FLAGS=--plain-http exec sh "$d/ci/$s.sh" "$@"' \
+    sh "$node_dir" "$ci_script" "$@"
+}
+render_newest() { ci render-newest "$repo/app-config" dev "$node_dir/gitops" "$node_dir/gitops/configupdater/dev.yaml"; }
+# publish_oci SEQ [REV] publishes the node's GitOps tree and moves tag dev.
+publish_oci() { ci publish-oci "$node_dir/gitops" "$repo/gitops" dev "$1" "${2:-$e2e_rev}"; }
+
+# sync_to DIGEST makes Argo CD re-read tag dev and waits for the rollout.
+sync_to() {
+  kn -n "$E2E_ARGOCD_NS" annotate "$app" "$E2E_PREFIX" argocd.argoproj.io/refresh=hard --overwrite >/dev/null
+  wait_synced "$1"
+  kn -n "$E2E_PREFIX" rollout status deployment/configupdater-e2e --timeout=60s >/dev/null || fail "rollout did not finish"
+}
+
+# expect_args JSON checks the Deployment and its newest Running pod.
+expect_args() {
+  expect "Deployment args" "$1" "$(deploy_field '{.spec.template.spec.containers[?(@.name=="app")].args}')"
+  expect "newest pod args" "$1" "$(kn -n "$E2E_PREFIX" get pod -l app=configupdater-e2e \
+    --field-selector=status.phase=Running --sort-by=.metadata.creationTimestamp \
+    -o 'jsonpath={.items[-1:].spec.containers[?(@.name=="app")].args}')"
+}
+
+# check_artifact TAG pulls the published tree TAG and the AppConfig it was
+# rendered from into empty directories, and checks the tree has no .git and
+# passes render --check with the source and digest from its own header.
+check_artifact() {
+  check_out=$(in_node sh -c 'set -eu; d=$(mktemp -d); trap "rm -rf \"$d\"" EXIT
+    oras pull --plain-http -o "$d/tree" "$1" >/dev/null
+    oras pull --plain-http -o "$d/cfg" "$2" >/dev/null
+    g=$(find "$d/tree" -name .git); echo "git=${g:-none}"
+    "$3" render --check --config "$d/tree/configupdater/dev.yaml" --gitops "$d/tree" "$d/cfg/app-config.yaml" >&2 && rc=0 || rc=$?
+    echo "check=$rc"' sh "$repo/gitops:$1" "$repo/app-config:$1" "$node_dir/configupdater")
+  expect ".git in $1" none "$(field git "$check_out")"
+  expect "render --check without flags on $1" 0 "$(field check "$check_out")"
+}
+
+# publish SEQ FILE JSON pushes FILE as AppConfig seq SEQ, runs both scripts,
+# and checks that Argo CD rolls out the published tree with args JSON.
+publish() {
+  push_appconfig "$2" "$1"
+  pub_tag=dev-$1-$e2e_rev
+  pub_cfg=$(resolve "app-config:$pub_tag")
+  pub_out=$(render_newest) || { pub_rc=$?; show "$pub_out"; fail "render-newest.sh exited $pub_rc"; }
+  show "$pub_out"
+  expect "render-newest.sh TAG" "$pub_tag" "$(field TAG "$pub_out")"
+  expect "render-newest.sh DIGEST" "$pub_cfg" "$(field DIGEST "$pub_out")"
+  pub_out=$(publish_oci "$1") || { pub_rc=$?; show "$pub_out"; fail "publish-oci.sh exited $pub_rc"; }
+  show "$pub_out"
+  pub_digest=$(resolve gitops:dev)
+  expect "digest of tag dev" "$(resolve "gitops:$pub_tag")" "$pub_digest"
+  [ "$pub_digest" != "$digest" ] || fail "tag dev didn't move"
+  sync_to "$pub_digest"
+  digest=$pub_digest
+  expect_args "$3"
+  check_artifact "$pub_tag"
+}
+
 # Cases. Add case_<name> functions here and their names to all_cases.
-all_cases=""
+all_cases="publish update"
+
+# case_publish renders v1 into a checkout that has a .git directory, as a CI
+# checkout does, and publishes it.
+case_publish() {
+  in_node mkdir -p "$node_dir/gitops/.git"
+  printf 'ref: refs/heads/dev\n' | in_node sh -c 'cat >"$1"' sh "$node_dir/gitops/.git/HEAD"
+  publish 1 "$root/test/e2e/app-config/v1.yaml" '["--v=2","--e2e-message=v1"]'
+}
+
+# case_update publishes v2 over v1.
+case_update() {
+  publish 2 "$root/test/e2e/app-config/v2.yaml" '["--v=2","--e2e-message=v2"]'
+}
 
 # is_case NAME: NAME is listed in all_cases and case_NAME is a shell function.
 is_case() {
