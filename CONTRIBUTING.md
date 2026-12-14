@@ -11,17 +11,24 @@ For anything larger than a typo, open an issue before you send a pull request. T
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit subjects, for example `docs(proposal): clarify passthrough`.
 - Sign off your commits (`git commit -s`) to certify the [Developer Certificate of Origin](https://developercertificate.org/).
 - Run `git config core.hooksPath .githooks` once after cloning. The hooks run `hack/verify.sh` and check your commit messages, the same checks CI runs.
-- Install the tools `hack/verify.sh` uses so the hooks can run every check: Go, [golangci-lint](https://golangci-lint.run/), [gitleaks](https://github.com/gitleaks/gitleaks), PyYAML, `kubectl` or `kustomize`, and `d2`. A check whose tool is missing is skipped locally; CI runs the ones that matter for each change.
+- Install the tools `hack/verify.sh` uses so the hooks can run every check: Go, [golangci-lint](https://golangci-lint.run/), [gitleaks](https://github.com/gitleaks/gitleaks), PyYAML, `kubectl` or `kustomize`, [ShellCheck](https://www.shellcheck.net/) and `d2`. A check whose tool is missing is skipped locally; CI runs the ones that matter for each change.
 
 ## Running the e2e test
 
-`hack/e2e/kind.sh` runs the CLI against Argo CD on a local kind cluster. You need a kind cluster with Argo CD, a plain-HTTP OCI registry the node can reach, and `oras` 1.1 or later in the node image. Run it from the repository root:
+`hack/e2e/kind.sh` runs the CLI against Argo CD on a local kind cluster. You need a kind cluster with Argo CD, a plain-HTTP OCI registry the node can reach, and `oras` 1.2 or later in the node image. Run it from the repository root:
 
 ```sh
 hack/e2e/kind.sh run
 ```
 
-The script builds the CLI for the node, pushes `test/e2e/gitops` as an OCI artifact, and waits until Argo CD syncs it and the Deployment runs with `--v=2`. Then it deletes everything it created. It only creates objects named `configupdater-e2e*` with the label `app.kubernetes.io/managed-by: configupdater-e2e`, and it stops if a same-named object exists without that label.
+The script builds the CLI for the node, pushes `test/e2e/gitops` as an OCI artifact, and waits until Argo CD syncs it and the Deployment runs with `--v=2`. Then it runs the cases in order, each from the state the one before left:
+
+- **`publish`**: pushes `test/e2e/app-config/v1.yaml` as AppConfig `dev-1-<rev>`, then runs `examples/ci/render-newest.sh` and `examples/ci/publish-oci.sh` in the node. Once Argo CD syncs the new digest, the Deployment and its newest pod must run with `--e2e-message=v1`. The published tree must have no `.git` and pass `configupdater render --check` without flags.
+- **`update`**: does the same with `v2.yaml` as `dev-2-<rev>` and expects `--e2e-message=v2`.
+
+The node has no `git`, so the cases run `publish-oci.sh` with `PUBLISH_WITHOUT_GIT=1`. The git mode that production uses is covered by `test/ci-scripts/run.sh`, which `hack/verify.sh scripts` runs without a cluster. To add a case, write a `case_<name>` function in the Cases section of `hack/e2e/kind.sh` and add its name to `all_cases`.
+
+When the cases finish, the script deletes everything it created. It only creates objects named `configupdater-e2e*` with the label `app.kubernetes.io/managed-by: configupdater-e2e`, and it stops if a same-named object exists without that label.
 
 Settings are environment variables with defaults, listed at the top of the script. The ones you'll use most:
 

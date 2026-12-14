@@ -139,7 +139,7 @@ check_prereqs() {
   in_node sh -c 'for t in oras kubectl diff sed sort mktemp sha256sum; do
     command -v "$t" >/dev/null || { echo "$t not found in the kind node" >&2; exit 1; }; done' || fail "missing tools in the node"
   v=$(in_node oras version | sed -n 's/^Version: *//p')
-  case $v in "" | 0.* | 1.0.*) fail "oras ${v:-unknown} in the node; need 1.1 or later" ;; esac
+  case $v in "" | 0.* | 1.[01].*) fail "oras ${v:-unknown} in the node; need 1.2 or later" ;; esac
   case $(in_node uname -m) in
     aarch64 | arm64) arch=arm64 ;;
     x86_64 | amd64) arch=amd64 ;;
