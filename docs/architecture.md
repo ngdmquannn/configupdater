@@ -35,7 +35,7 @@ Each package does one job:
 5. `internal/render` turns the merged configuration into args or env. `internal/policy` checks every name.
 6. `internal/manifest` reports names the base manifest already sets, so nothing in the base can be overridden.
 7. If nothing failed, the command builds each directory again with the rendered Component and checks the args and env arrived.
-8. `internal/component` writes `<target>/app-config/`, or with `--check` only reports which directories are out of date. Without `--source` and `--digest`, `--check` first reads the existing headers with `internal/component` and compares against the first usable one.
+8. `internal/component` writes `<target>/app-config/`, or with `--check` only reports which directories are out of date. Without `--source` and `--digest`, `--check` first reads the existing headers and compares against the first usable one.
 
 Any problem stops the command before step 8, so it writes nothing. `configupdater lint` runs only the AppConfig parts of steps 1 and 2. With `--schema` and `--container`, it also runs `internal/flagschema` on each environment.
 
