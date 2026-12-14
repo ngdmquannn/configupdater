@@ -61,6 +61,37 @@ push_cfg() {
   for tag in "$@"; do (cd "$t/src" && oras push "$cfg:$tag" app-config.yaml:x >/dev/null); done
 }
 
+pub=registry.example.com/shop/deploy
+publish() {
+  out=$(PATH="$t/bin" PUBLISH_BRANCH=dev sh "$root/examples/ci/publish-oci.sh" "$1" "$pub" dev "$2" "$3" 2>&1)
+  rc=$?
+}
+# pulled REF prints the files of REF, one path per line.
+pulled() {
+  rm -rf "$t/pull" && mkdir "$t/pull" && oras pull -o "$t/pull" "$1" >/dev/null &&
+    (cd "$t/pull" && find . -type f | sort)
+}
+# checkout makes a GitOps clone in $g with branch dev pushed to origin.
+checkout() {
+  g=$t/git-$n
+  git -c init.defaultBranch=main init -q --bare "$g.origin"
+  git -c init.defaultBranch=main init -q "$g"
+  mkdir -p "$g/base" "$g/dev/app-config"
+  echo 'kind: Deployment' >"$g/base/deployment.yaml"
+  echo 'patches: []' >"$g/dev/app-config/kustomization.yaml"
+  echo '.env' >"$g/.gitignore"
+  commit "$g" initial
+  git -C "$g" remote add origin "$g.origin"
+  git -C "$g" push -q origin HEAD:refs/heads/dev
+}
+commit() { git -C "$1" add -A && git -C "$1" commit -q -m "$2"; }
+headrev() { git -C "$g" rev-parse --short=7 HEAD; }
+# rendered VALUE writes what render would into the checkout, uncommitted.
+rendered() {
+  echo "patches: [{path: app.patch.yaml}] # $1" >"$g/dev/app-config/kustomization.yaml"
+  echo "value: $1" >"$g/dev/app-config/app.patch.yaml"
+}
+
 # render-newest.sh
 
 start "render picks the highest seq as a number"
@@ -109,6 +140,155 @@ render dev "$t/gitops" "$t/cu.yaml"
 unset STUB_LINT_RC
 want_rc 1
 no_log "configupdater render"
+
+# publish-oci.sh
+
+start "publish ships tracked files and the rendered app-config only"
+checkout
+rendered v1
+echo 'machine git.example.com password x' >"$g/.netrc"
+echo 'machine git.example.com password x' >"$g/dev/.netrc"
+echo 'machine git.example.com password x' >"$g/dev/app-config/.netrc"
+echo 'TOKEN=x' >"$g/.env"
+mkdir "$g/.docker" && echo '{}' >"$g/.docker/config.json"
+echo 'kind: Edited' >"$g/base/deployment.yaml"
+publish "$g" 1 "$(headrev)"
+want_rc 0
+want_out "TAG=dev-1-$(headrev)"
+files=$(pulled "$pub:dev")
+[ "$files" = "$(printf '%s\n' ./.gitignore ./base/deployment.yaml ./dev/app-config/app.patch.yaml ./dev/app-config/kustomization.yaml)" ] ||
+  bad "published files: $files"
+[ "$(cat "$t/pull/base/deployment.yaml")" = 'kind: Deployment' ] || bad "an uncommitted edit outside app-config was published"
+[ "$(cat "$t/pull/dev/app-config/app.patch.yaml")" = 'value: v1' ] || bad "the rendered patch wasn't published"
+[ "$(digest "$pub:dev")" = "$(digest "$pub:dev-1-$(headrev)")" ] || bad "dev doesn't point to dev-1-$(headrev)"
+want_log "push --format go-template={{.digest}} $pub:dev-1-$(headrev)"
+
+start "publish pushes nothing when the tree is unchanged"
+checkout; rendered v1
+publish "$g" 1 "$(headrev)"
+: >"$STUB_REGISTRY/log"
+publish "$g" 2 "$(headrev)"
+want_rc 0
+want_out "already holds this tree; nothing pushed"
+no_log "push"; no_log "tag"
+
+start "publish never moves dev to a lower seq"
+checkout; rendered v10
+publish "$g" 10 "$(headrev)"
+rendered v3
+: >"$STUB_REGISTRY/log"
+for s in 3 9; do
+  publish "$g" "$s" "$(headrev)"
+  want_rc 0
+  want_out "dev points to dev-10-$(headrev), seq 10 is above $s; nothing pushed"
+done
+no_log "push"; no_log "tag"
+
+start "publish publishes an equal seq from a new commit"
+checkout; rendered v5
+publish "$g" 5 "$(headrev)"
+echo 'kind: Service' >"$g/base/service.yaml"; commit "$g" service; git -C "$g" push -q origin HEAD:refs/heads/dev
+publish "$g" 5 "$(headrev)"
+want_rc 0
+want_out "TAG=dev-5-$(headrev)"
+
+start "a retried job for an older commit publishes nothing"
+checkout; rendered v5
+old=$(headrev)
+echo 'kind: Service' >"$g/base/service.yaml"; commit "$g" service; git -C "$g" push -q origin HEAD:refs/heads/dev
+publish "$g" 5 "$(headrev)"
+git -C "$g" checkout -q -f "$old" && rendered v5
+: >"$STUB_REGISTRY/log"
+publish "$g" 5 "$old"
+want_rc 0
+want_out "not the branch tip, nothing published"
+no_log "push"; no_log "tag"
+
+start "publish rejects a REVISION other than HEAD"
+checkout; rendered v1
+publish "$g" 1 abcdef0
+want_rc 2
+
+start "publish needs PUBLISH_BRANCH in git mode"
+checkout; rendered v1
+out=$(PATH="$t/bin" sh "$root/examples/ci/publish-oci.sh" "$g" "$pub" dev 1 "$(headrev)" 2>&1); rc=$?
+want_rc 2
+
+start "publish refuses a directory without Git"
+mkdir -p "$t/plain-$n/.git" "$t/plain-$n/dev"
+echo x >"$t/plain-$n/.netrc"; echo x >"$t/plain-$n/.git/HEAD"; echo x >"$t/plain-$n/dev/a.yaml"
+publish "$t/plain-$n" 1 abcdef0
+want_rc 2
+want_out "PUBLISH_WITHOUT_GIT=1"
+out=$(PATH="$t/bin" PUBLISH_WITHOUT_GIT=1 sh "$root/examples/ci/publish-oci.sh" "$t/plain-$n" "$pub" dev 1 abcdef0 2>&1); rc=$?
+want_rc 0
+files=$(pulled "$pub:dev")
+[ "$files" = "$(printf '%s\n' ./.netrc ./dev/a.yaml)" ] || bad "PUBLISH_WITHOUT_GIT published: $files"
+
+start "publish fails when dev names no immutable tag"
+checkout; rendered v1
+mkdir -p "$t/other$n" && echo x >"$t/other$n/x" && (cd "$t/other$n" && oras push "$pub:dev" .:x >/dev/null)
+publish "$g" 1 "$(headrev)"
+want_rc 1
+want_out "no dev-<seq>-<rev> tag names"
+no_log "push --format"
+
+start "publish fails when another job moves dev meanwhile"
+checkout; rendered v1
+publish "$g" 1 "$(headrev)"
+echo "cd '$t/other$n' && PATH='$t/bin' oras push $pub:dev .:x >/dev/null" >"$STUB_REGISTRY/hook-push"
+mkdir -p "$t/other$n" && echo x >"$t/other$n/x"
+rendered v2
+publish "$g" 2 "$(headrev)"
+want_rc 1
+want_out "another job published; retry"
+
+start "publish fails when another job creates dev meanwhile"
+checkout; rendered v1
+echo "PATH='$t/bin' oras tag $pub:dev-1-$(headrev) dev >/dev/null" >"$STUB_REGISTRY/hook-push"
+publish "$g" 1 "$(headrev)"
+want_rc 1
+want_out "another job published; retry"
+
+start "a not-found listing with an existing dev is an error"
+checkout; rendered v1
+publish "$g" 1 "$(headrev)"
+rendered v2
+: >"$STUB_REGISTRY/log"
+export STUB_TAGS_ERROR="Error response from registry: repository not found"
+publish "$g" 2 "$(headrev)"
+unset STUB_TAGS_ERROR
+want_rc 2
+no_log "push --format"
+
+start "a not-found listing with no dev is an empty repository"
+checkout; rendered v1
+export STUB_TAGS_ERROR="Error response from registry: repository not found"
+publish "$g" 1 "$(headrev)"
+unset STUB_TAGS_ERROR
+want_rc 0
+want_out "TAG=dev-1-$(headrev)"
+
+start "publish finishes a run that pushed but didn't move dev"
+checkout; rendered v1
+publish "$g" 1 "$(headrev)"
+rendered v2
+# The tree an interrupted run pushed: the checkout without .git.
+rm -rf "$t/stage$n" && cp -R "$g" "$t/stage$n" && rm -rf "$t/stage$n/.git"
+(cd "$t/stage$n" && oras push "$pub:dev-2-$(headrev)" .:x >/dev/null)
+publish "$g" 2 "$(headrev)"
+want_rc 0
+want_out "exists with this tree"
+[ "$(digest "$pub:dev")" = "$(digest "$pub:dev-2-$(headrev)")" ] || bad "dev doesn't point to dev-2-$(headrev)"
+
+start "publish never overwrites an immutable tag with another tree"
+checkout; rendered v1
+publish "$g" 1 "$(headrev)"
+mkdir -p "$t/other$n" && echo x >"$t/other$n/x" && (cd "$t/other$n" && oras push "$pub:dev-2-$(headrev)" .:x >/dev/null)
+rendered v2
+publish "$g" 2 "$(headrev)"
+want_rc 1
+want_out "exists and holds another tree"
 
 [ "$failed" = 0 ] && echo "ok: $n script tests"
 exit "$failed"
