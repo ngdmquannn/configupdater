@@ -5,7 +5,8 @@
 #   hack/verify.sh               # everything
 #   hack/verify.sh prose agents  # what the Docs workflow runs
 #
-# Checks: go, lint, secrets, yaml, fixture, diagrams, prose, agents, private-terms.
+# Checks: go, lint, secrets, yaml, fixture, diagrams, architecture, prose, agents,
+# private-terms.
 #
 # A check whose tool is missing is skipped with a warning (Go, golangci-lint,
 # gitleaks, PyYAML, kubectl or kustomize, d2). The private-terms check reads a local, never-committed list
@@ -95,6 +96,26 @@ check_diagrams() {
   rm -rf "$tmp"
 }
 
+check_architecture() {
+  echo "Architecture"
+  # Every package needs a box in the diagram; a comment or a longer path
+  # such as internal/renderer doesn't count for internal/render.
+  local missing=0 dir rec
+  for dir in internal/*/ api/*/; do
+    dir=${dir%/}
+    grep -vE '^[[:space:]]*#' docs/diagrams/architecture.d2 | grep -qE "(^|[^[:alnum:]_/-])$dir([^[:alnum:]_/-]|$)" ||
+      { bad "$dir is missing from docs/diagrams/architecture.d2 (see docs/architecture.md)"; missing=1; }
+  done
+  [ "$missing" = 0 ] && pass "every package is in docs/diagrams/architecture.d2"
+  missing=0
+  for rec in docs/decisions/[0-9][0-9][0-9][0-9]-*.md; do
+    [ -e "$rec" ] || continue
+    grep -qF "]($(basename "$rec"))" docs/decisions/README.md ||
+      { bad "docs/decisions/README.md does not link $rec"; missing=1; }
+  done
+  [ "$missing" = 0 ] && pass "docs/decisions/README.md links every record"
+}
+
 check_prose() {
   echo "Prose"
   # Words and characters the writing guidelines rule out. Code blocks are not
@@ -144,7 +165,7 @@ check_private_terms() {
 }
 
 checks=("$@")
-[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml fixture diagrams prose agents private-terms)
+[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml fixture diagrams architecture prose agents private-terms)
 for check in "${checks[@]}"; do
   case $check in
     go) check_go ;;
@@ -153,6 +174,7 @@ for check in "${checks[@]}"; do
     yaml) check_yaml ;;
     fixture) check_fixture ;;
     diagrams) check_diagrams ;;
+    architecture) check_architecture ;;
     prose) check_prose ;;
     agents) check_agents ;;
     private-terms) check_private_terms ;;
