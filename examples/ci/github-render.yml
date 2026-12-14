@@ -1,0 +1,220 @@
+# A workflow for the GitOps repository, as
+# .github/workflows/configupdater-render.yml. It renders the newest
+# AppConfig into the checkout, then publishes the tree as an OCI artifact or
+# proposes it in a pull request. See decision 0002 and gitlab-render.yml.
+#
+# Copy render-newest.sh and publish-oci.sh into the repository as
+# ci/render-newest.sh and ci/publish-oci.sh. Keep each ConfigUpdater file
+# outside every overlay, such as configupdater/dev.yaml.
+#
+# Each job uses a protected Environment, configupdater-<env>, that allows
+# only the main branch to deploy. It holds:
+#
+# vars.REGISTRY_HOST          registry that holds both repositories
+#                             (registry.example.com)
+# vars.CONFIG_REPO            OCI repository of the AppConfig artifacts
+#                             (registry.example.com/shop/api-config)
+# vars.PUBLISH_REPO           OCI repository that holds only deploy trees,
+#                             the Argo CD repoURL without oci://
+# vars.CONFIGUPDATER_URL      release archive that contains the configupdater CLI
+# vars.CONFIGUPDATER_SHA256   SHA-256 of that archive, from the release's checksums
+# vars.ORAS_SHA256            SHA-256 of the ORAS_URL archive
+# secrets.CONFIG_PULL_USER/_PASSWORD   pull access to CONFIG_REPO only
+# secrets.PUBLISH_PUSH_USER/_PASSWORD  pull and push access to PUBLISH_REPO
+#                                      only; the OCI job
+#
+# The pull request job pushes with GITHUB_TOKEN. Turn on "Allow GitHub
+# Actions to create and approve pull requests" in the repository settings,
+# protect main, and leave configupdater/* unprotected. A pull request that
+# GITHUB_TOKEN opens or updates starts no workflow, so its checks don't
+# run; close and reopen it, or push to it, to run them.
+#
+# Turn on tag immutability for CONFIG_REPO, and for PUBLISH_REPO with
+# MOVING_TAG excluded.
+#
+# To render as soon as an AppConfig is published, add this step to the
+# application workflow after the push. GITOPS_ACTIONS_TOKEN is a
+# fine-grained token for the GitOps repository with only Actions: write:
+# it can start, re-run or cancel workflows there, not push code. The
+# workflow takes no inputs, so the token can't change what it does.
+#
+#   - name: Start the GitOps render workflow
+#     if: github.ref == 'refs/heads/main'
+#     env:
+#       GH_TOKEN: ${{ secrets.GITOPS_ACTIONS_TOKEN }}
+#     run: gh workflow run configupdater-render.yml --repo example/shop-gitops --ref main
+
+name: ConfigUpdater render
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ORAS_URL: https://github.com/oras-project/oras/releases/download/v1.3.0/oras_1.3.0_linux_amd64.tar.gz
+  PUBLISH_BRANCH: main
+
+jobs:
+  # Publish the rendered tree as an OCI artifact; Argo CD syncs MOVING_TAG.
+  # Use it for an environment that may deploy without review, such as dev.
+  dev:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: configupdater-dev
+    # One job per environment at a time. A new run waits, and replaces any
+    # run already waiting; it renders the newest tag anyway.
+    concurrency:
+      group: configupdater-dev
+      cancel-in-progress: false
+    env:
+      ENV_PREFIX: dev
+      CU_FILE: configupdater/dev.yaml
+      MOVING_TAG: dev
+    steps:
+      # publish-oci.sh fetches the branch and needs its history. The
+      # read-only token checkout keeps for that never ships: the script
+      # stages only tracked and rendered files.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Install oras and configupdater
+        env:
+          ORAS_SHA256: ${{ vars.ORAS_SHA256 }}
+          CONFIGUPDATER_URL: ${{ vars.CONFIGUPDATER_URL }}
+          CONFIGUPDATER_SHA256: ${{ vars.CONFIGUPDATER_SHA256 }}
+        run: |
+          bin=$RUNNER_TEMP/bin
+          mkdir -p "$bin"
+          curl -fsSL -o "$RUNNER_TEMP/oras.tar.gz" "$ORAS_URL"
+          echo "$ORAS_SHA256  $RUNNER_TEMP/oras.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$bin" oras
+          curl -fsSL -o "$RUNNER_TEMP/configupdater.tar.gz" "$CONFIGUPDATER_URL"
+          echo "$CONFIGUPDATER_SHA256  $RUNNER_TEMP/configupdater.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/configupdater.tar.gz" -C "$bin" configupdater
+          echo "$bin" >>"$GITHUB_PATH"
+      - name: Render with pull access
+        id: render
+        env:
+          REGISTRY_HOST: ${{ vars.REGISTRY_HOST }}
+          CONFIG_REPO: ${{ vars.CONFIG_REPO }}
+          PULL_USER: ${{ secrets.CONFIG_PULL_USER }}
+          PULL_PASSWORD: ${{ secrets.CONFIG_PULL_PASSWORD }}
+        run: |
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/pull.XXXXXX"); export DOCKER_CONFIG
+          printf '%s' "$PULL_PASSWORD" | oras login "$REGISTRY_HOST" -u "$PULL_USER" --password-stdin
+          rc=0
+          sh ci/render-newest.sh "$CONFIG_REPO" "$ENV_PREFIX" . "$CU_FILE" >"$RUNNER_TEMP/render.out" || rc=$?
+          cat "$RUNNER_TEMP/render.out"
+          rm -rf "$DOCKER_CONFIG"
+          [ "$rc" -eq 0 ] || exit "$rc"
+          sed -n -e 's/^SEQ=/seq=/p' "$RUNNER_TEMP/render.out" >>"$GITHUB_OUTPUT"
+      - name: Publish with push access
+        env:
+          REGISTRY_HOST: ${{ vars.REGISTRY_HOST }}
+          PUBLISH_REPO: ${{ vars.PUBLISH_REPO }}
+          PUSH_USER: ${{ secrets.PUBLISH_PUSH_USER }}
+          PUSH_PASSWORD: ${{ secrets.PUBLISH_PUSH_PASSWORD }}
+          SEQ: ${{ steps.render.outputs.seq }}
+        run: |
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/push.XXXXXX"); export DOCKER_CONFIG
+          printf '%s' "$PUSH_PASSWORD" | oras login "$REGISTRY_HOST" -u "$PUSH_USER" --password-stdin
+          sh ci/publish-oci.sh . "$PUBLISH_REPO" "$MOVING_TAG" "$SEQ" "${GITHUB_SHA:0:12}"
+
+  # Propose the rendered tree in a pull request from configupdater/<name>.
+  # Use it for an environment that needs review, such as production.
+  prod:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: configupdater-prod
+    concurrency:
+      group: configupdater-prod
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      ENV_PREFIX: release
+      CU_FILE: configupdater/prod.yaml
+      CU_NAME: shop-api-prod
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Install oras and configupdater
+        env:
+          ORAS_SHA256: ${{ vars.ORAS_SHA256 }}
+          CONFIGUPDATER_URL: ${{ vars.CONFIGUPDATER_URL }}
+          CONFIGUPDATER_SHA256: ${{ vars.CONFIGUPDATER_SHA256 }}
+        run: |
+          bin=$RUNNER_TEMP/bin
+          mkdir -p "$bin"
+          curl -fsSL -o "$RUNNER_TEMP/oras.tar.gz" "$ORAS_URL"
+          echo "$ORAS_SHA256  $RUNNER_TEMP/oras.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/oras.tar.gz" -C "$bin" oras
+          curl -fsSL -o "$RUNNER_TEMP/configupdater.tar.gz" "$CONFIGUPDATER_URL"
+          echo "$CONFIGUPDATER_SHA256  $RUNNER_TEMP/configupdater.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/configupdater.tar.gz" -C "$bin" configupdater
+          echo "$bin" >>"$GITHUB_PATH"
+      - name: Render with pull access
+        id: render
+        env:
+          REGISTRY_HOST: ${{ vars.REGISTRY_HOST }}
+          CONFIG_REPO: ${{ vars.CONFIG_REPO }}
+          PULL_USER: ${{ secrets.CONFIG_PULL_USER }}
+          PULL_PASSWORD: ${{ secrets.CONFIG_PULL_PASSWORD }}
+        run: |
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/pull.XXXXXX"); export DOCKER_CONFIG
+          printf '%s' "$PULL_PASSWORD" | oras login "$REGISTRY_HOST" -u "$PULL_USER" --password-stdin
+          rc=0
+          sh ci/render-newest.sh "$CONFIG_REPO" "$ENV_PREFIX" . "$CU_FILE" >"$RUNNER_TEMP/render.out" || rc=$?
+          cat "$RUNNER_TEMP/render.out"
+          rm -rf "$DOCKER_CONFIG"
+          [ "$rc" -eq 0 ] || exit "$rc"
+          sed -n -e 's/^TAG=/tag=/p' -e 's/^DIGEST=/digest=/p' "$RUNNER_TEMP/render.out" >>"$GITHUB_OUTPUT"
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIG_REPO: ${{ vars.CONFIG_REPO }}
+          TAG: ${{ steps.render.outputs.tag }}
+          DIGEST: ${{ steps.render.outputs.digest }}
+        run: |
+          # A run for an older commit proposes nothing.
+          git fetch --quiet origin "+refs/heads/$PUBLISH_BRANCH:refs/remotes/origin/$PUBLISH_BRANCH"
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/$PUBLISH_BRANCH")" ]; then
+            echo "not the tip of $PUBLISH_BRANCH; nothing proposed"
+            exit 0
+          fi
+          # Stage only the files render writes.
+          for spec in ':(glob)**/app-config/kustomization.yaml' ':(glob)**/app-config/[!.]*.patch.yaml'; do
+            [ -z "$(git ls-files --cached --others --exclude-standard -- "$spec")" ] || git add -A -- "$spec"
+          done
+          if git diff --cached --quiet; then
+            echo "$PUBLISH_BRANCH already holds this configuration; nothing proposed"
+            exit 0
+          fi
+          dirs=$(git diff --cached --name-only | sed -n 's,app-config/[^/]*$,app-config,p' | sort -u)
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet -m "config($CU_NAME): $TAG"
+          branch="configupdater/$CU_NAME"
+          if git fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null &&
+            git diff --quiet "origin/$branch" HEAD; then
+            echo "$branch already holds this tree; nothing pushed"
+            exit 0
+          fi
+          git push --force --quiet origin "HEAD:refs/heads/$branch"
+          # Generated text only: digests, the GitOps commit and the changed
+          # directories, never flag values.
+          title="config($CU_NAME): $TAG"
+          body=$(printf 'AppConfig: `%s:%s`\nDigest: `%s`\nGitOps commit: %s\n\nChanged directories:\n\n%s\n' \
+            "$CONFIG_REPO" "$TAG" "$DIGEST" "$GITHUB_SHA" "$(printf '%s\n' "$dirs" | sed 's,.*,- `&`,')")
+          if [ -n "$(gh pr list --head "$branch" --base "$PUBLISH_BRANCH" --state open --json number --jq '.[].number')" ]; then
+            gh pr edit "$branch" --title "$title" --body "$body"
+          else
+            gh pr create --head "$branch" --base "$PUBLISH_BRANCH" --title "$title" --body "$body"
+          fi
