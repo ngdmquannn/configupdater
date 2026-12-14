@@ -120,7 +120,9 @@ jobs:
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/pull.XXXXXX"); export DOCKER_CONFIG
           printf '%s' "$PULL_PASSWORD" | oras login "$REGISTRY_HOST" -u "$PULL_USER" --password-stdin
           rc=0
-          env -u PULL_USER -u PULL_PASSWORD \
+          # render parses developer YAML: give it no credential but the
+          # pull login in DOCKER_CONFIG, and none of the runner's tokens.
+          env -i PATH="$PATH" HOME="$HOME" DOCKER_CONFIG="$DOCKER_CONFIG" ORAS_FLAGS="${ORAS_FLAGS-}" TMPDIR="$RUNNER_TEMP" \
             sh ci/render-newest.sh "$CONFIG_REPO" "$ENV_PREFIX" . "$CU_FILE" >"$RUNNER_TEMP/render.out" || rc=$?
           cat "$RUNNER_TEMP/render.out"
           rm -rf "$DOCKER_CONFIG"
@@ -192,7 +194,9 @@ jobs:
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/pull.XXXXXX"); export DOCKER_CONFIG
           printf '%s' "$PULL_PASSWORD" | oras login "$REGISTRY_HOST" -u "$PULL_USER" --password-stdin
           rc=0
-          env -u PULL_USER -u PULL_PASSWORD \
+          # render parses developer YAML: give it no credential but the
+          # pull login in DOCKER_CONFIG, and none of the runner's tokens.
+          env -i PATH="$PATH" HOME="$HOME" DOCKER_CONFIG="$DOCKER_CONFIG" ORAS_FLAGS="${ORAS_FLAGS-}" TMPDIR="$RUNNER_TEMP" \
             sh ci/render-newest.sh "$CONFIG_REPO" "$ENV_PREFIX" . "$CU_FILE" >"$RUNNER_TEMP/render.out" || rc=$?
           cat "$RUNNER_TEMP/render.out"
           rm -rf "$DOCKER_CONFIG"
