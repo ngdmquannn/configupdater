@@ -6,14 +6,14 @@ v0.1.0 has no controller, so you run ConfigUpdater from a CI job instead. The jo
 
 Every run does the same four steps:
 
-1. [`render-newest.sh`](../examples/ci/render-newest.sh) lists the AppConfig tags that match `^<env>-[0-9]{1,18}-[0-9a-f]{7,40}$` and picks the highest `seq`, compared as a number. A tag pushed late by a slow pipeline never wins over a higher `seq`.
+1. [`render-newest.sh`](../examples/ci/render-newest.sh) lists the AppConfig tags that match `^<env>-[0-9]{1,18}-[0-9a-f]{7,40}$` and picks the highest `seq`, compared as a number. A tag pushed late by a slow pipeline never wins over a higher `seq`. It doesn't read `spec.source.tagPattern`.
 2. It pulls that tag by digest and runs `configupdater lint`, then `configupdater render --source "$CONFIG_REPO:<tag>" --digest <digest>`. Render applies the policy and every [check](render.md#what-render-checks), and writes `app-config/` into the checkout.
 3. The job publishes the checkout in one of two flavors.
 4. If the result equals what's already published, the job publishes nothing.
 
 The two flavors are:
 
-- **OCI artifact**: [`publish-oci.sh`](../examples/ci/publish-oci.sh) pushes the whole rendered tree, without `.git`, under an immutable tag such as `dev-43-c23c3b7`. Then it moves a tag that Argo CD follows, `MOVING_TAG`, usually the environment name (`dev`). Use it for an environment that may deploy without review.
+- **OCI artifact**: [`publish-oci.sh`](../examples/ci/publish-oci.sh) pushes the whole rendered tree, without `.git`, under an immutable tag such as `dev-43-85c737db`. Then it moves a tag that Argo CD follows, `MOVING_TAG`, usually the environment name (`dev`). Don't use it for an environment whose GitOps branch is protected.
 - **Merge request**: the job commits the rendered files as `config(<name>): <tag>`, force-pushes the branch `configupdater/<name>` and opens or updates a merge request. A person merges it. Use it for any environment whose GitOps branch is protected.
 
 The job can run in either of two pipelines:
@@ -28,7 +28,7 @@ The examples ship both flavors for GitLab CI in [`gitlab-render.yml`](../example
 You need three repositories: the configuration repository your application pipeline pushes `app-config.yaml` to, a publish repository for deploy trees (OCI flavor only) and the GitOps repository.
 
 - **Configuration repository** (`registry.example.com/shop/api-config`): turn on tag immutability. `CONFIG_REPO` must equal the ConfigUpdater's `spec.source.repository`, or `render --check` later reports `out of date (header names another source)`.
-- **Publish repository** (`registry.example.com/shop/deploy`): holds deploy trees and nothing else. Turn on tag immutability for every tag except `MOVING_TAG`, and give push access to the publish job's credential only.
+- **Publish repository** (`registry.example.com/shop/deploy`): holds deploy trees and nothing else. Turn on tag immutability for every tag except `MOVING_TAG`, and give push access to the publish job's credential only. Anyone holding this push credential can publish any manifest, such as a new image or a privileged pod. That skips render, and Argo CD syncs it.
 - **GitOps repository**: copy both scripts into it as `ci/render-newest.sh` and `ci/publish-oci.sh`. Keep each ConfigUpdater file outside every overlay, such as `configupdater/dev.yaml`.
 
 ### Scope the credentials
@@ -47,7 +47,7 @@ The GitLab jobs rely on these project settings:
 
 - `PUBLISH_BRANCH` (`main` in the example) is a protected branch, and every credential is a protected, masked variable, so only pipelines on that branch see them. It's also the merge request's target branch.
 - On Premium or Ultimate, protect `configupdater/*` with **Allowed to merge** set to **No one** and **Allowed to push and merge** set to the bot user of the project access token. Turn on **Allowed to force push**, because each newer configuration replaces the branch.
-- On Free, leave `configupdater/*` unprotected. Free can only protect by role, so every Developer could push there. Protected variables also reach pipelines on protected branches, so a Developer could push an edited `.gitlab-ci.yml` to `configupdater/x` and read them.
+- On Free, leave `configupdater/*` unprotected. Free can only protect by role, so every Developer could push there. Protected variables also reach pipelines on protected branches, so a Developer could push an edited `.gitlab-ci.yml` to `configupdater/x` and read them. Before you merge, check that every commit on `configupdater/<name>` is the bot's. Anyone with Developer or write access can add commits under the generated title.
 - `configupdater-dev` and `configupdater-prod` are protected environments, which need GitLab Premium or Ultimate. Scope each credential to the one environment whose job needs it. Then the OCI job never sees `GITOPS_PUSH_TOKEN` and the merge request job never sees `PUBLISH_PUSH_PASSWORD`.
 - In **Settings > CI/CD > Variables**, set **Minimum role to use pipeline variables** to **No one allowed**. It covers the triggers API too, so a trigger or schedule can't override `CONFIG_REPO`, `CONFIGUPDATER_URL` or any other variable.
 - Keep `PUBLISH_REPO` out of the GitOps project's own container registry, or make sure `CI_JOB_TOKEN` can't push there. Every job of the project holds that token.
@@ -59,14 +59,14 @@ To render as soon as an AppConfig is published, add the optional `trigger-render
 
 Each GitHub job uses a protected Environment, `configupdater-dev` or `configupdater-prod`, that allows only `main` to deploy. The Environment holds the registry credentials and variables. In a private repository, Environment secrets and branch policies need GitHub Pro, Team or Enterprise.
 
-For the pull request job, turn on **Allow GitHub Actions to create and approve pull requests**. Protect `main`, the target branch, with required code owner review and required status checks. A pull request that `GITHUB_TOKEN` opens or updates starts no workflow. Its checks run only after someone closes and reopens it or pushes to it.
+For the pull request job, turn on **Allow GitHub Actions to create and approve pull requests**. Protect `main`, the target branch, with required code owner review and required status checks. Required code owner review matters because that setting lets a workflow approve its own pull request. A pull request that `GITHUB_TOKEN` opens or updates starts no workflow. Its checks run only after someone closes and reopens it or pushes to it.
 
-The example can't limit `configupdater/*` to this job. Every workflow on every branch shares `GITHUB_TOKEN`, and a ruleset can't name it as a bypass actor. To harden this, push with a GitHub App token instead:
+The example can't limit `configupdater/*` to this job. Every workflow on every branch shares `GITHUB_TOKEN`, and a ruleset can't name it as a bypass actor. Before you merge, check that every commit on `configupdater/<name>` is the bot's. Anyone with Developer or write access can add commits under the generated title. To harden this, push with a GitHub App token instead:
 
 - Give the app **Contents** and **Pull requests** write access, and keep its key in the `configupdater-<env>` Environment.
 - Add a ruleset on `configupdater/**` that restricts creations, updates and deletions, with only the app on the bypass list.
 
-The app can force-push, and its pull requests start checks. Rulesets in a private repository need GitHub Pro, Team or Enterprise.
+The app can force-push, and its pull requests start checks. Install the app on the GitOps repository only, and turn off **Allow GitHub Actions to create and approve pull requests** once the app pushes. Rulesets in a private repository need GitHub Pro, Team or Enterprise.
 
 The workflow runs on a push to `main`, every 15 minutes and on `workflow_dispatch`. To start it from the application workflow, add a step that runs:
 
@@ -87,7 +87,7 @@ Jobs for one environment must never overlap. `publish-oci.sh` doesn't lock; it o
 
 ### Fetch the whole history
 
-In git mode, the default, `publish-oci.sh` publishes only when the checkout is the tip of `PUBLISH_BRANCH`. A retried job for an older commit publishes nothing and exits 0. To tell those two apart, it needs the branch history, so set `GIT_DEPTH: "0"` in GitLab or `fetch-depth: 0` in `actions/checkout`. With a shallow clone, a job can fail with:
+In git mode, the default, `publish-oci.sh` publishes only when the checkout is the tip of `PUBLISH_BRANCH`. A retried job for an older commit publishes nothing and exits 0. To tell an older commit of the branch from a commit off it, it needs the branch history, so set `GIT_DEPTH: "0"` in GitLab or `fetch-depth: 0` in `actions/checkout`. With a shallow clone, a job can fail with:
 
 ```text
 publish-oci: HEAD isn't on PUBLISH_BRANCH main; run this job in a branch pipeline (or fetch more history)
@@ -95,7 +95,7 @@ publish-oci: HEAD isn't on PUBLISH_BRANCH main; run this job in a branch pipelin
 
 The same line appears when the job runs on a merge request's merge commit or on another branch. The example jobs never run in merge request pipelines.
 
-The artifact holds the files Git tracks, as committed, plus the files render writes: `**/app-config/kustomization.yaml` and `**/app-config/[!.]*.patch.yaml`. No other untracked file ships, so a `.netrc` or a stray YAML file in the checkout stays out.
+The artifact holds the files Git tracks, as committed, plus the files render writes: `**/app-config/kustomization.yaml` and `**/app-config/[!.]*.patch.yaml`, unless `.gitignore` excludes them. No other untracked file ships, so a `.netrc` or a stray YAML file in the checkout stays out.
 
 ## Point Argo CD at the artifact
 
@@ -132,29 +132,33 @@ spec:
 
 Argo CD records the digest it synced in `.status.sync.revision`, so you can compare it with the `DIGEST=` line of the publish job.
 
-Give Argo CD a pull credential for the publish repository in a Secret with `type: oci`. A Secret labelled `argocd.argoproj.io/secret-type: repository` must match the `repoURL` exactly. To cover every repository under a prefix, label it `repo-creds` instead:
+Give Argo CD a pull-only credential for the publish repository in a Secret with `type: oci`. A Secret labelled `argocd.argoproj.io/secret-type: repository` matches the `repoURL` exactly:
 
 ```yaml
 apiVersion: v1
 kind: Secret
 metadata:
-  name: shop-oci
+  name: shop-deploy-oci
   namespace: argocd
   labels:
-    argocd.argoproj.io/secret-type: repo-creds
+    argocd.argoproj.io/secret-type: repository
 stringData:
   type: oci
-  url: oci://registry.example.com/shop
+  url: oci://registry.example.com/shop/deploy
+  username: argocd-pull
+  password: <pull-only token>
 ```
 
-For a registry that serves plain HTTP only, such as the kind registry in the e2e test, add `insecureOCIForceHttp: "true"`. Without it, Argo CD connects over HTTPS.
-
-The AppProject must allow the repository. Use `/**` for a prefix: `/*` matches one path segment, so `oci://registry.example.com/shop/*` doesn't permit a nested repository such as `shop/team-a/deploy`:
+The AppProject should allow that one repository:
 
 ```yaml
 spec:
-  sourceRepos: ["oci://registry.example.com/shop/**"]
+  sourceRepos: ["oci://registry.example.com/shop/deploy"]
 ```
+
+To cover several deploy repositories, label the Secret `repo-creds`, set its `url` to a prefix, and allow the prefix with `/**` in the AppProject. `/*` matches one path segment, so it doesn't permit a nested repository such as `team-a/deploy`. Use a prefix only for a path that holds nothing but deploy repositories. A prefix such as `oci://registry.example.com/shop/**` also matches `shop/api-config`, the configuration repository that application pipelines push to.
+
+For a registry that serves plain HTTP only, such as the kind registry in the e2e test, add `insecureOCIForceHttp: "true"` to the Secret. Use it only for a local or test registry. Plain HTTP exposes the pull credential and lets anyone on the network path swap the artifact.
 
 After `publish-oci.sh` moves the tag, the e2e test asks Argo CD to read it again right away:
 
@@ -162,31 +166,34 @@ After `publish-oci.sh` moves the tag, the e2e test asks Argo CD to read it again
 kubectl -n argocd annotate application shop-api-dev argocd.argoproj.io/refresh=hard --overwrite
 ```
 
-These settings were checked against Argo CD 3.6.3 and Kubernetes 1.35 in the [e2e test](#how-its-tested).
+The [e2e test](#how-its-tested) checks the Application, the `repo-creds` Secret and a `/**` AppProject against the versions listed in [Running the e2e test](../CONTRIBUTING.md#running-the-e2e-test).
 
 ### Limit retries and alert on failed syncs
 
-A sync that fails keeps the revision it started with, and a newer `MOVING_TAG` doesn't take over until that operation ends. This was seen on Argo CD 3.6.3. End the running operation with `argocd app terminate-op shop-api-dev`. Set `syncPolicy.retry.limit`, as in the Application above, so a failed operation ends by itself. Then alert on sync failures in Argo CD: the CI job succeeded, so its log won't show them.
+A sync that fails keeps the revision it started with, and a newer `MOVING_TAG` doesn't take over until that operation ends. Argo CD 3.6.3 behaves this way. End the running operation with `argocd app terminate-op shop-api-dev`. Set `syncPolicy.retry.limit`, as in the Application above, so a failed operation ends by itself. Then alert on sync failures in Argo CD: the CI job succeeded, so its log won't show them.
 
 ## Read the job log
 
 The job log is the only place a run reports anything. This log comes from running both scripts on the [sharded-server example](../examples/sharded-server/), with the stand-in registry from `test/ci-scripts`, so the digests are left out. A configuration that passes:
 
 ```text
-render-newest: rendering registry.example.com/game/arena-config:dev-43-5b6c2d0 (sha256:...)
+render-newest: rendering registry.example.com/game/arena-config:dev-43-5b6c2d01 (sha256:...)
 shard-1/app-config: written
-TAG=dev-43-5b6c2d0
+TAG=dev-43-5b6c2d01
 SEQ=43
 DIGEST=sha256:...
-publish-oci: pushed registry.example.com/game/deploy:dev-43-c23c3b7
-publish-oci: moved dev to registry.example.com/game/deploy:dev-43-c23c3b7
-TAG=dev-43-c23c3b7
+publish-oci: pushed registry.example.com/game/deploy:dev-43-85c737db
+publish-oci: moved dev to registry.example.com/game/deploy:dev-43-85c737db
+TAG=dev-43-85c737db
 DIGEST=sha256:...
 ```
+
+Both revisions have 8 hex digits, like GitLab's `CI_COMMIT_SHORT_SHA` and the example's `tagPattern`. The GitHub example passes 12, `${GITHUB_SHA:0:12}`, as the GitOps revision.
 
 A configuration the policy rejects stops at render, and nothing is published:
 
 ```text
+render-newest: rendering registry.example.com/game/arena-config:dev-44-5b6c2d01 (sha256:...)
 shard-1: dev/server/ARENA_ADMIN_KEY: denied by the ConfigUpdater policy
 ```
 
@@ -197,7 +204,7 @@ The lines have the same form as [`lint`](lint.md#read-the-output) and [`render`]
 | Status | Meaning | What the job does |
 |---|---|---|
 | 0 | Rendered | Goes on to publish. |
-| 1 | A problem with the configuration: no matching tag, two tags with the highest `seq`, or lint or render problems | Fails. Nothing is published. |
+| 1 | A problem with the configuration: no matching tag, two tags with the highest `seq`, an artifact without `app-config.yaml`, or lint or render problems | Fails. Nothing is published. |
 | 2 | A usage, registry or I/O error, such as `render-newest: can't list the tags of registry.example.com/game/arena-config` | Fails. Retry once the registry is reachable. |
 
 Two tags with the same highest `seq` fail every run until someone pushes a higher one:
@@ -213,8 +220,8 @@ dev-44-bbbbbbb
 | Status | Meaning | Example line |
 |---|---|---|
 | 0 | Published, or nothing to publish | `publish-oci: registry.example.com/game/deploy:dev already holds this tree; nothing pushed` |
-| 0 | `MOVING_TAG` points to a higher `seq`; it never moves back | `publish-oci: dev points to dev-43-c23c3b7, seq 43 is above 3; nothing pushed` |
-| 0 | The checkout is behind the branch tip, as in a retried job | `not the branch tip, nothing published` |
+| 0 | `MOVING_TAG` points to a higher `seq`; it never moves back | `publish-oci: dev points to dev-43-517145a0, seq 43 is above 3; nothing pushed` |
+| 0 | The checkout is behind the branch tip, as in a retried job | `publish-oci: 85c737db is behind origin/main (<tip>): not the branch tip, nothing published` |
 | 1 | HEAD isn't on `PUBLISH_BRANCH`, `MOVING_TAG` moved while the job ran, `MOVING_TAG` points to a digest no immutable tag names, or the immutable tag holds another tree | `publish-oci: HEAD isn't on PUBLISH_BRANCH main; ...` |
 | 2 | A usage, Git, registry or I/O error | |
 
