@@ -114,11 +114,11 @@ func parseHeader(s string) (Header, error) {
 	}
 	cu, ok := strings.CutPrefix(lines[2], "# configupdater: ")
 	cu, closed := strings.CutSuffix(cu, ")")
-	i := strings.LastIndex(cu, " (environment: ")
+	i := strings.Index(cu, envSeparator)
 	if !ok || !closed || i < 0 {
 		return malformed("missing # configupdater: <namespace/name> (environment: <env>) line")
 	}
-	h.ConfigUpdater, h.Environment = cu[:i], cu[i+len(" (environment: "):]
+	h.ConfigUpdater, h.Environment = cu[:i], cu[i+len(envSeparator):]
 	if err := h.check(); err != nil {
 		return Header{}, fmt.Errorf("%w: %w", ErrMalformedHeader, err)
 	}

@@ -14,7 +14,7 @@ import (
 var roundTrip = []Header{
 	header,
 	{Source: "registry.example.com/a/b:dev-1-abcdef1", ConfigUpdater: "ns/x", Environment: "dev"},
-	{Source: "a (environment: b)", Digest: "sha256:01", ConfigUpdater: "ns/x (environment: y)", Environment: "prod"},
+	{Source: "a (environment: b)", Digest: "sha256:01", ConfigUpdater: "ns/x(y)", Environment: "prod)"},
 }
 
 // writeComponent writes h with Write and returns the target directory.
