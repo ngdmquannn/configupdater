@@ -13,6 +13,25 @@ For anything larger than a typo, open an issue before you send a pull request. T
 - Run `git config core.hooksPath .githooks` once after cloning. The hooks run `hack/verify.sh` and check your commit messages, the same checks CI runs.
 - Install the tools `hack/verify.sh` uses so the hooks can run every check: Go, [golangci-lint](https://golangci-lint.run/), [gitleaks](https://github.com/gitleaks/gitleaks), PyYAML, `kubectl` or `kustomize`, and `d2`. A check whose tool is missing is skipped locally; CI runs the ones that matter for each change.
 
+## Running the e2e test
+
+`hack/e2e/kind.sh` runs the CLI against Argo CD on a local kind cluster. You need a kind cluster with Argo CD, a plain-HTTP OCI registry the node can reach, and `oras` 1.1 or later in the node image. Run it from the repository root:
+
+```sh
+hack/e2e/kind.sh run
+```
+
+The script builds the CLI for the node, pushes `test/e2e/gitops` as an OCI artifact, and waits until Argo CD syncs it and the Deployment runs with `--v=2`. Then it deletes everything it created. It only creates objects named `configupdater-e2e*` with the label `app.kubernetes.io/managed-by: configupdater-e2e`, and it stops if a same-named object exists without that label.
+
+Settings are environment variables with defaults, listed at the top of the script. The ones you'll use most:
+
+- **`E2E_NODE`**: the kind node container, `argo-oci-test-control-plane` by default
+- **`E2E_REGISTRY`**: the registry as the node sees it, `argo-oci-reg:5000` by default
+- **`E2E_CASES`**: the cases to run after setup, for example `E2E_CASES=""` for setup and cleanup only
+- **`E2E_KEEP`**: set to `1` to leave everything in place for debugging, then run `hack/e2e/kind.sh cleanup`
+
+The registry repositories under `configupdater-e2e/run-<id>/` stay after a run, because the default `registry:2` image can't delete them.
+
 ## Running CI on GitLab
 
 GitHub Actions in `.github/` is the canonical pipeline and the only one that publishes releases. If you mirror the repository to GitLab, `.gitlab/ci.yml` runs the same checks there, plus GitLab's SAST and secret detection. Set **Settings > CI/CD > General pipelines > CI/CD configuration file** to `.gitlab/ci.yml`.
