@@ -184,20 +184,22 @@ cleanup() {
   return "$rc"
 }
 
-# delete KIND NAME removes an owned object and waits until it's gone.
+# delete KIND NAME [STEP] removes an owned object and waits until it's
+# gone. STEP starts each log line: cleanup by default, or setup.
 delete() {
+  del_step=${3:-cleanup}
   s=$(state "$1" "$2") || return 1
   case $s in
     absent) return 0 ;;
-    foreign) log "cleanup: $1/$2 has no managed-by label, left alone"; return 1 ;;
+    foreign) log "$del_step: $1/$2 has no managed-by label, left alone"; return 1 ;;
   esac
   case $1 in "$app") wait=120s ;; namespaces) wait=60s ;; *) wait=30s ;; esac
   ns=$E2E_ARGOCD_NS; [ "$1" != namespaces ] || ns="" # namespaces are cluster-scoped
   kn ${ns:+-n "$ns"} delete "$1" "$2" --wait=false >/dev/null || return 1
   if kn ${ns:+-n "$ns"} wait --for=delete "$1/$2" --timeout="$wait" >/dev/null 2>&1; then
-    log "cleanup: $1/$2 deleted"; return 0
+    log "$del_step: $1/$2 deleted"; return 0
   fi
-  log "cleanup: $1/$2 still there after $wait"
+  log "$del_step: $1/$2 still there after $wait"
   conditions "$1" "$2"
   if [ "$1" = "$app" ]; then # never patch anything but our own Application
     kn -n "$E2E_ARGOCD_NS" patch "$app" "$2" --type=json \
@@ -292,7 +294,7 @@ expect_refused() {
     sleep 1
   done
   expect_in "$app/$refused" "InvalidSpecError: application repo oci://$repo/app-config is not permitted in project '$E2E_PREFIX'" "$refused_out"
-  delete "$app" "$refused" || fail "could not delete $app/$refused"
+  delete "$app" "$refused" setup || fail "could not delete $app/$refused"
 }
 
 # Helpers for the cases.
