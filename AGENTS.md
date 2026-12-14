@@ -19,6 +19,7 @@ The source of truth for behavior is [docs/proposals/0001-configupdater.md](docs/
 - `docs/diagrams/*.d2`: diagram sources; `docs/assets/*.svg` are generated from them
 - `cmd/configupdater/`: the CLI entry point and its subcommands; `api/v1alpha1/`: the ConfigUpdater types; `internal/`: packages shared by the CLI and, later, the controller
 - `examples/`: complete AppConfig and ConfigUpdater files, CI jobs, and a GitOps fixture that must keep building
+- `test/e2e/`: the GitOps fixture and Argo CD templates that `hack/e2e/kind.sh` runs on a local kind cluster (see CONTRIBUTING.md)
 - `hack/verify.sh`: every check the repository relies on (`hack/` is the Kubernetes convention for developer scripts)
 - `.githooks/`: pre-commit and commit-msg hooks; `.github/workflows/`: CI
 - `drafts/`: local scratch space, ignored by Git
