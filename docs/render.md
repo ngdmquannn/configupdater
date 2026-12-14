@@ -53,14 +53,30 @@ A directory whose containers have nothing in `app-config.yaml` gets an empty Com
 
 ## Keep a checkout up to date in CI
 
-`--check` compares instead of writing. It lists every directory whose `app-config/` differs from what `render` would write and exits with status 1 if there is one. Pass the same `--source` and `--digest` the checkout was rendered with, because `--check` compares the header too:
+`--check` compares instead of writing. It lists every directory whose `app-config/` differs from what `render` would write and exits with status 1 if there is one. You don't need to pass `--source` or `--digest`:
 
 ```sh
-configupdater render --check \
-  --source registry.example.com/game/arena-config:dev-1043-e5f6a7b8 \
-  --digest sha256:0000000000000000000000000000000000000000000000000000000000000000 \
-  --config configupdater.yaml --gitops . app-config.yaml
+configupdater render --check --config configupdater.yaml --gitops . app-config.yaml
 ```
+
+Without the two flags, `--check` reads the target directories in sorted order and takes the source and digest from the first usable header. It compares every directory against those values and the patches rendered from `app-config.yaml`. A checkout rendered on a laptop, with source `local` and an empty digest, passes too.
+
+Without the two flags, `--check` proves the patches match the `app-config.yaml` you pass. It doesn't prove the header's digest belongs to that file: anyone who can write to the GitOps repository can edit the header, and `--check` never fetches the artifact. The namespace, name and environment always come from `--config`, never from the header.
+
+A directory whose header can't be used, or differs from the first usable one, is out of date, and its line says why:
+
+```text
+shard-1/app-config: out of date (no header)
+shard-2/app-config: out of date (malformed header)
+shard-3/app-config: out of date (header names another source)
+shard-5/app-config: out of date (header differs from shard-4)
+```
+
+The other reasons are `header names another ConfigUpdater`, `header names another environment` and `header has a malformed digest`. A source is usable when it's `local` with an empty digest, empty, the ConfigUpdater's `spec.source.repository`, or that repository followed by `:` or `@`. A digest is usable when it's empty or has the form `sha256:` and 64 lowercase hex digits.
+
+A missing or malformed header makes its directory out of date and exits with status 1. A file `render` can't read is an error and exits with status 2.
+
+To check a specific artifact instead, pass both `--source` and `--digest`. `--check` with only one of them is a usage error.
 
 This repository's tests run `--check` on the example, so the committed fixture always matches the code.
 
@@ -70,9 +86,9 @@ This repository's tests run `--check` on the example, so the committed fixture a
 |---|---|
 | `--config FILE` | The ConfigUpdater. Its `environment` selects the overrides. |
 | `--gitops DIR` | The GitOps checkout. Target paths are relative to it. |
-| `--source REF`, `--digest SHA` | Recorded in the header of `kustomization.yaml`, as the controller records the artifact. Default `local` and empty. |
+| `--source REF`, `--digest SHA` | Recorded in the header of `kustomization.yaml`, as the controller records the artifact. Default `local` and empty. With `--check`, give both or neither; with neither, the values come from the header already in the checkout. |
 | `--check` | Report out of date directories instead of writing. |
 
-Each target directory gets one line: `shard-1/app-config: written`, `unchanged` or, with `--check`, `out of date`. The exit status is 0 when everything was written or unchanged, 1 when there were problems or `--check` found a difference, and 2 for a usage or I/O error.
+Each target directory gets one line: `shard-1/app-config: written`, `unchanged` or, with `--check`, `out of date`, followed by the reason when the header can't be used. A directory name with anything but printable ASCII is quoted, for example `"shard\n1/app-config": written`. The exit status is 0 when everything was written or unchanged, 1 when there were problems or `--check` found a difference, and 2 for a usage or I/O error.
 
 `render` builds each target in memory with Kustomize. Every path in a kustomization must be a file in the checkout, so remote resources, Helm charts, symlinks and paths outside the checkout are refused. While building, it replaces the existing `app-config/` with an empty Component, so the checks see the base manifest only.

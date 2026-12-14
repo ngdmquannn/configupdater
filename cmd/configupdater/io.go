@@ -6,8 +6,10 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/ngdmquannn/configupdater/internal/manifest"
 	"github.com/ngdmquannn/configupdater/internal/validate"
 )
 
@@ -74,4 +76,23 @@ func report(w io.Writer, problems map[string][]validate.Violation, env string) i
 		n += len(vs)
 	}
 	return n
+}
+
+// displayPath returns p, or p quoted when it has anything but printable
+// ASCII, the rule internal/validate uses for names. A target directory is
+// named by whoever writes the repository, so this keeps a newline or a
+// terminal escape in its name from forging or hiding an output line.
+func displayPath(p string) string {
+	for _, r := range p {
+		if r < 0x20 || r > 0x7e {
+			return strconv.Quote(p)
+		}
+	}
+	return p
+}
+
+// printState prints the state line of one target directory, such as
+// "shard-1/app-config: written".
+func printState(w io.Writer, dir, state string) {
+	fmt.Fprintf(w, "%s: %s\n", displayPath(dir+"/"+manifest.ComponentDir), state)
 }
