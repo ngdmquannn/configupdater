@@ -98,3 +98,14 @@ func TestHeaderRejectsLineBreaks(t *testing.T) {
 		}
 	}
 }
+
+func TestHeaderRejectsEnvironmentSeparator(t *testing.T) {
+	for _, h := range []Header{
+		{ConfigUpdater: "ns/x (environment: y", Environment: "dev"},
+		{ConfigUpdater: "ns/x", Environment: "a (environment: b"},
+	} {
+		if _, err := Files(h, nil); err == nil || !strings.Contains(err.Error(), "(environment: ") {
+			t.Errorf("Files(%+v) = %v, want the separator rejected", h, err)
+		}
+	}
+}
