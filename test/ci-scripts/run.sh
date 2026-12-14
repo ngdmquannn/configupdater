@@ -176,6 +176,8 @@ rendered v1
 echo 'machine git.example.com password x' >"$g/.netrc"
 echo 'machine git.example.com password x' >"$g/dev/.netrc"
 echo 'machine git.example.com password x' >"$g/dev/app-config/.netrc"
+echo 'token: x' >"$g/dev/app-config/.secret.yaml"
+echo 'notes: x' >"$g/dev/app-config/notes.yaml"
 echo 'TOKEN=x' >"$g/.env"
 mkdir "$g/.docker" && echo '{}' >"$g/.docker/config.json"
 echo 'kind: Edited' >"$g/base/deployment.yaml"
@@ -231,15 +233,36 @@ want_rc 0
 want_out "not the branch tip, nothing published"
 no_log "push"; no_log "tag"
 
+start "publish publishes from a detached HEAD at the branch tip"
+checkout; rendered v1
+git -C "$g" checkout -q --detach
+publish "$g" 1 "$(headrev)"
+want_rc 0
+want_out "TAG=dev-1-$(headrev)"
+
+start "publish refuses a merge request's merge commit"
+checkout
+git -C "$g" checkout -q -b feature
+echo 'kind: Service' >"$g/base/service.yaml"; commit "$g" feature
+git -C "$g" checkout -q --detach main
+git -C "$g" merge -q --no-ff -m merge feature
+rendered v1
+publish "$g" 1 "$(headrev)"
+want_rc 1
+want_out "HEAD isn't on PUBLISH_BRANCH dev; run this job in a branch pipeline (or fetch more history)"
+no_log "push"
+
 start "publish rejects a REVISION other than HEAD"
 checkout; rendered v1
 publish "$g" 1 abcdef0
 want_rc 2
+want_out "REVISION abcdef0 isn't HEAD"
 
 start "publish needs PUBLISH_BRANCH in git mode"
 checkout; rendered v1
 out=$(PATH="$t/bin" sh "$root/examples/ci/publish-oci.sh" "$g" "$pub" dev 1 "$(headrev)" 2>&1); rc=$?
 want_rc 2
+want_out "set PUBLISH_BRANCH"
 
 start "publish refuses a directory without Git"
 mkdir -p "$t/plain-$n/.git" "$t/plain-$n/dev"

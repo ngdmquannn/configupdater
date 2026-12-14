@@ -12,11 +12,19 @@
 # REVISION      GitOps commit, 7 to 40 lowercase hex digits, a prefix of HEAD
 #
 # Production MUST use git mode, the default. PUBLISH_BRANCH names the branch
-# the checkout deploys. The script fetches it and publishes only when HEAD
-# is its tip, so a retried job for an older commit prints "not the branch
-# tip, nothing published" and exits 0. It stages the files Git tracks, as
-# committed, plus the rendered */app-config/*.yaml files. Untracked files,
-# such as .netrc, .docker/config.json or a dotenv file, never ship.
+# the checkout deploys. The script fetches it and compares HEAD, which may
+# be detached, with origin/PUBLISH_BRANCH:
+#   - HEAD is the tip: it publishes
+#   - HEAD is an ancestor of the tip, as in a retried job for an older
+#     commit: it prints "not the branch tip, nothing published", exits 0
+#   - anything else, such as a merge request's merge commit, another branch
+#     or a clone too shallow to tell: it exits 1; run the job in a branch
+#     pipeline, or fetch more history
+# It stages the files Git tracks, as committed in HEAD, plus the files
+# render writes: **/app-config/kustomization.yaml and
+# **/app-config/[!.]*.patch.yaml, untracked or changed, unless .gitignore
+# excludes them. Nothing else untracked ships: no dotfiles such as .netrc,
+# no .docker/config.json, no other yaml.
 #
 # PUBLISH_WITHOUT_GIT=1 is for tests on a directory that isn't a checkout.
 # It copies everything in GITOPS_DIR except .git, secrets included, and
@@ -39,9 +47,9 @@
 # environment: nothing with a lower seq publishes until someone deletes the
 # tags with that seq in both repositories.
 #
-# Exit status: 0 published or nothing to publish, 1 a conflict in the
-# registry (the cases above, or the immutable tag holds another tree), 2 a
-# usage, Git, registry or I/O error.
+# Exit status: 0 published or nothing to publish, 1 HEAD isn't on
+# PUBLISH_BRANCH or a conflict in the registry (the cases above, or the
+# immutable tag holds another tree), 2 a usage, Git, registry or I/O error.
 #
 # ORAS_FLAGS holds extra oras options, split on spaces: --plain-http for a
 # registry without TLS. Log in with push access (oras login
@@ -142,17 +150,27 @@ if [ "$git_mode" = 1 ]; then
   git -C "$gitops_dir" fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch" ||
     { err "can't fetch $branch from origin"; exit 2; }
   tip=$(git -C "$gitops_dir" rev-parse --verify "refs/remotes/origin/$branch^{commit}") || { err "can't read origin/$branch"; exit 2; }
+  # Don't ask whether HEAD is on a branch: GitLab checks out a detached
+  # commit even in branch pipelines.
   if [ "$head" != "$tip" ]; then
-    say "$rev is not the tip of origin/$branch ($tip): not the branch tip, nothing published"
-    exit 0
+    if git -C "$gitops_dir" merge-base --is-ancestor "$head" "$tip" 2>/dev/null; then
+      say "$rev is behind origin/$branch ($tip): not the branch tip, nothing published"
+      exit 0
+    fi
+    err "HEAD isn't on PUBLISH_BRANCH $branch; run this job in a branch pipeline (or fetch more history)"
+    exit 1
   fi
   # A temporary index holds HEAD plus the rendered files, so the user's
   # index stays as it is, and checkout-index writes only what it lists.
   idx=$work/index
-  { GIT_INDEX_FILE=$idx git -C "$gitops_dir" read-tree HEAD &&
-    GIT_INDEX_FILE=$idx git -C "$gitops_dir" add -A -- ':(glob)**/app-config/*.yaml' &&
-    GIT_INDEX_FILE=$idx git -C "$gitops_dir" checkout-index -a --prefix="$work/tree/"; } ||
-    { err "can't stage the tracked files and the rendered app-config files"; exit 2; }
+  GIT_INDEX_FILE=$idx git -C "$gitops_dir" read-tree HEAD || { err "can't read the tree of HEAD"; exit 2; }
+  for spec in ':(glob)**/app-config/kustomization.yaml' ':(glob)**/app-config/[!.]*.patch.yaml'; do
+    # git add fails on a pathspec that matches nothing, such as the patch
+    # files of a Component with no patches.
+    [ -n "$(GIT_INDEX_FILE=$idx git -C "$gitops_dir" ls-files --cached --others --exclude-standard -- "$spec")" ] || continue
+    GIT_INDEX_FILE=$idx git -C "$gitops_dir" add -A -- "$spec" || { err "can't stage the rendered app-config files"; exit 2; }
+  done
+  GIT_INDEX_FILE=$idx git -C "$gitops_dir" checkout-index -a --prefix="$work/tree/" || { err "can't write the staged tree"; exit 2; }
 else
   cp -R "$gitops_dir/." "$work/tree"
   find "$work/tree" -name .git -prune -exec rm -rf {} +
