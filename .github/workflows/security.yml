@@ -69,6 +69,10 @@ jobs:
         with:
           fail-on-severity: moderate
           allow-licenses: Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0
+          # The Go project's x/ modules are BSD-3-Clause plus Google's patent
+          # grant (their PATENTS file), which the license scanner reports as a
+          # separate LicenseRef. Exempt only those modules, not the license.
+          allow-dependencies-licenses: pkg:golang/golang.org/x/sys
 
   gitleaks:
     name: Gitleaks
