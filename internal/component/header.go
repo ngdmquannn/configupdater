@@ -4,70 +4,90 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
+
+	"github.com/ngdmquannn/configupdater/internal/manifest"
 )
 
 // maxHeaderFile bounds how much of kustomization.yaml ReadHeader reads.
 const maxHeaderFile = 64 << 10
 
-// ErrNoHeader wraps every ReadHeader failure: the directory has no
-// kustomization.yaml that starts with a header Files would write.
-var ErrNoHeader = errors.New("no ConfigUpdater header")
+var (
+	// ErrNoHeader means there is no header to read: the directory or
+	// kustomization.yaml is missing, or the file doesn't start with the
+	// generated-code marker.
+	ErrNoHeader = errors.New("no ConfigUpdater header")
+	// ErrMalformedHeader means a header is there but can't be trusted: a
+	// line after the marker is wrong, or the file is oversized, a symlink
+	// or otherwise not a regular file.
+	ErrMalformedHeader = errors.New("malformed ConfigUpdater header")
+)
 
-// ReadHeader reads the header of dir/kustomization.yaml, where dir is an
-// app-config directory. It follows no symlinks, reads regular files only and
-// at most maxHeaderFile bytes, and accepts exactly the lines Files writes.
+// ReadHeader reads the header Files wrote to dir/app-config/kustomization.yaml.
+// It refuses a symlinked app-config or kustomization.yaml, reads regular
+// files only and at most maxHeaderFile bytes, and accepts exactly the lines
+// Files writes. It trusts dir and its parents, so pass a directory that
+// manifest.Targets returned: Targets rejects symlinks along that path.
 func ReadHeader(dir string) (Header, error) {
 	data, err := readKustomization(dir)
 	if err != nil {
-		return Header{}, fmt.Errorf("%w: %s: %w", ErrNoHeader, dir, err)
+		if errors.Is(err, fs.ErrNotExist) {
+			return Header{}, fmt.Errorf("%w: %w", ErrNoHeader, err)
+		}
+		return Header{}, fmt.Errorf("%w: %w", ErrMalformedHeader, err)
 	}
 	h, err := parseHeader(string(data))
 	if err != nil {
-		return Header{}, fmt.Errorf("%w: %s/kustomization.yaml: %w", ErrNoHeader, dir, err)
+		return Header{}, fmt.Errorf("%s: %w", filepath.Join(dir, manifest.ComponentDir, "kustomization.yaml"), err)
 	}
 	return h, nil
 }
 
+// readKustomization returns only *fs.PathError errors, each naming the full
+// path once.
 func readKustomization(dir string) ([]byte, error) {
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return nil, err
-	}
-	if !info.IsDir() {
-		return nil, errors.New("not a directory (a symlink?)")
-	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	if opened, err := root.Stat("."); err != nil || !os.SameFile(info, opened) {
-		return nil, errors.New("directory changed while opening it")
+	full := func(err error) error {
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			pe.Path = filepath.Join(dir, pe.Path)
+		}
+		return err
 	}
-	const name = "kustomization.yaml"
-	info, err = root.Lstat(name)
+	name := filepath.Join(manifest.ComponentDir, "kustomization.yaml")
+	if info, err := root.Lstat(manifest.ComponentDir); err != nil {
+		return nil, full(err)
+	} else if !info.IsDir() {
+		return nil, full(&fs.PathError{Op: "read", Path: manifest.ComponentDir, Err: errors.New("not a directory (a symlink?)")})
+	}
+	info, err := root.Lstat(name)
 	if err != nil {
-		return nil, err
+		return nil, full(err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errors.New(name + " is not a regular file (a symlink?)")
+		return nil, full(&fs.PathError{Op: "read", Path: name, Err: errors.New("not a regular file (a symlink?)")})
 	}
 	f, err := root.Open(name)
 	if err != nil {
-		return nil, err
+		return nil, full(err)
 	}
 	defer f.Close() // read-only; nothing to flush
 	if opened, err := f.Stat(); err != nil || !os.SameFile(info, opened) {
-		return nil, errors.New(name + " changed while opening it")
+		return nil, full(&fs.PathError{Op: "read", Path: name, Err: errors.New("changed while opening it")})
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxHeaderFile+1))
 	if err != nil {
-		return nil, err
+		return nil, full(err)
 	}
 	if len(data) > maxHeaderFile {
-		return nil, fmt.Errorf("%s is larger than %d KiB", name, maxHeaderFile>>10)
+		return nil, full(&fs.PathError{Op: "read", Path: name, Err: fmt.Errorf("larger than %d KiB", maxHeaderFile>>10)})
 	}
 	return data, nil
 }
@@ -76,29 +96,31 @@ func readKustomization(dir string) ([]byte, error) {
 func parseHeader(s string) (Header, error) {
 	rest, ok := strings.CutPrefix(s, generated)
 	if !ok {
-		return Header{}, errors.New("first line is not the generated-code marker")
+		return Header{}, fmt.Errorf("%w: first line is not the generated-code marker", ErrNoHeader)
 	}
+	malformed := func(msg string) (Header, error) { return Header{}, fmt.Errorf("%w: %s", ErrMalformedHeader, msg) }
 	var lines [3]string
 	for i := range lines {
 		if lines[i], rest, ok = strings.Cut(rest, "\n"); !ok {
-			return Header{}, errors.New("header ends early")
+			return malformed("header ends early")
 		}
 	}
 	var h Header
-	h.Source, ok = strings.CutPrefix(lines[0], "# source: ")
-	if !ok {
-		return Header{}, errors.New("missing # source: line")
+	if h.Source, ok = strings.CutPrefix(lines[0], "# source: "); !ok {
+		return malformed("missing # source: line")
 	}
-	h.Digest, ok = strings.CutPrefix(lines[1], "# digest: ")
-	if !ok {
-		return Header{}, errors.New("missing # digest: line")
+	if h.Digest, ok = strings.CutPrefix(lines[1], "# digest: "); !ok {
+		return malformed("missing # digest: line")
 	}
 	cu, ok := strings.CutPrefix(lines[2], "# configupdater: ")
 	cu, closed := strings.CutSuffix(cu, ")")
 	i := strings.LastIndex(cu, " (environment: ")
 	if !ok || !closed || i < 0 {
-		return Header{}, errors.New("missing # configupdater: <namespace/name> (environment: <env>) line")
+		return malformed("missing # configupdater: <namespace/name> (environment: <env>) line")
 	}
 	h.ConfigUpdater, h.Environment = cu[:i], cu[i+len(" (environment: "):]
-	return h, h.check()
+	if err := h.check(); err != nil {
+		return Header{}, fmt.Errorf("%w: %w", ErrMalformedHeader, err)
+	}
+	return h, nil
 }

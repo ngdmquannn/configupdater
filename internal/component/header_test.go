@@ -2,10 +2,13 @@ package component
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ngdmquannn/configupdater/internal/manifest"
 )
 
 var roundTrip = []Header{
@@ -14,14 +17,14 @@ var roundTrip = []Header{
 	{Source: "a (environment: b)", Digest: "sha256:01", ConfigUpdater: "ns/x (environment: y)", Environment: "prod"},
 }
 
-// writeComponent writes h with Write and returns the app-config directory.
-func writeComponent(t testing.TB, h Header) string {
+// writeComponent writes h with Write and returns the target directory.
+func writeComponent(t *testing.T, h Header) string {
 	t.Helper()
 	dir := t.TempDir()
 	if _, err := Write(dir, h, []Patch{shard("shard-1", "-a=1")}); err != nil {
 		t.Fatal(err)
 	}
-	return filepath.Join(dir, "app-config")
+	return dir
 }
 
 func TestReadHeaderRoundTrip(t *testing.T) {
@@ -35,41 +38,64 @@ func TestReadHeaderRoundTrip(t *testing.T) {
 
 func TestReadHeaderErrors(t *testing.T) {
 	valid := header.comment() + "kind: Component\n"
+	component := func(t *testing.T, dir string) string {
+		c := filepath.Join(dir, manifest.ComponentDir)
+		if err := os.Mkdir(c, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
 	file := func(content string) func(t *testing.T) string {
 		return func(t *testing.T) string {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "kustomization.yaml"), []byte(content), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(component(t, dir), "kustomization.yaml"), []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			return dir
 		}
 	}
-	cases := map[string]func(t *testing.T) string{
-		"missing dir":  func(t *testing.T) string { return filepath.Join(t.TempDir(), "app-config") },
-		"missing file": func(t *testing.T) string { return t.TempDir() },
-		"symlinked file": func(t *testing.T) string {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T) string
+		want  error
+		msg   string
+	}{
+		{"missing dir", func(t *testing.T) string { return filepath.Join(t.TempDir(), "shard-1") }, ErrNoHeader, "no such file"},
+		{"missing component", func(t *testing.T) string { return t.TempDir() }, ErrNoHeader, "app-config: no such file"},
+		{"missing file", func(t *testing.T) string {
 			dir := t.TempDir()
-			if err := os.Symlink(filepath.Join(file(valid)(t), "kustomization.yaml"), filepath.Join(dir, "kustomization.yaml")); err != nil {
+			component(t, dir)
+			return dir
+		}, ErrNoHeader, "kustomization.yaml: no such file"},
+		{"symlinked file", func(t *testing.T) string {
+			dir := t.TempDir()
+			regular := filepath.Join(file(valid)(t), manifest.ComponentDir, "kustomization.yaml")
+			if err := os.Symlink(regular, filepath.Join(component(t, dir), "kustomization.yaml")); err != nil {
 				t.Fatal(err)
 			}
 			return dir
-		},
-		"symlinked dir": func(t *testing.T) string {
-			link := filepath.Join(t.TempDir(), "app-config")
-			if err := os.Symlink(file(valid)(t), link); err != nil {
+		}, ErrMalformedHeader, "kustomization.yaml: not a regular file"},
+		{"symlinked component", func(t *testing.T) string {
+			dir := t.TempDir()
+			if err := os.Symlink(filepath.Join(file(valid)(t), manifest.ComponentDir), filepath.Join(dir, manifest.ComponentDir)); err != nil {
 				t.Fatal(err)
 			}
-			return link
-		},
-		"wrong first line": file(strings.Replace(valid, "DO NOT EDIT", "edit freely", 1)),
-		"missing digest":   file(strings.Replace(valid, "# digest: sha256:00\n", "", 1)),
-		"non-ASCII value":  file(strings.Replace(valid, "dev)", "dév)", 1)),
-		"oversized":        file(valid + strings.Repeat("#", maxHeaderFile)),
+			return dir
+		}, ErrMalformedHeader, "app-config: not a directory"},
+		{"wrong first line", file(strings.Replace(valid, "DO NOT EDIT", "edit freely", 1)), ErrNoHeader, "generated-code marker"},
+		{"missing digest", file(strings.Replace(valid, "# digest: sha256:00\n", "", 1)), ErrMalformedHeader, "missing # digest: line"},
+		{"non-ASCII value", file(strings.Replace(valid, "dev)", "d\u00e9v)", 1)), ErrMalformedHeader, "U+00E9"},
+		{"oversized", file(valid + strings.Repeat("#", maxHeaderFile)), ErrMalformedHeader, "larger than 64 KiB"},
 	}
-	for name, setup := range cases {
-		t.Run(name, func(t *testing.T) {
-			if _, err := ReadHeader(setup(t)); !errors.Is(err, ErrNoHeader) {
-				t.Errorf("ReadHeader = %v, want ErrNoHeader", err)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := c.setup(t)
+			_, err := ReadHeader(dir)
+			if !errors.Is(err, c.want) || !strings.Contains(fmt.Sprint(err), c.msg) {
+				t.Fatalf("ReadHeader = %v, want %v with %q", err, c.want, c.msg)
+			}
+			if n := strings.Count(err.Error(), dir); n != 1 {
+				t.Errorf("error names %s %d times, want once: %v", dir, n, err)
 			}
 		})
 	}
@@ -77,19 +103,12 @@ func TestReadHeaderErrors(t *testing.T) {
 
 func FuzzReadHeader(f *testing.F) {
 	for _, h := range roundTrip {
-		f.Add([]byte(h.comment() + "kind: Component\n"))
+		f.Add(h.comment() + "kind: Component\n")
 	}
-	f.Fuzz(func(t *testing.T, data []byte) {
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "kustomization.yaml"), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		h, err := ReadHeader(dir)
-		if err != nil {
-			return
-		}
-		if got, err := ReadHeader(writeComponent(t, h)); err != nil || got != h {
-			t.Fatalf("re-read = %+v, %v; want %+v", got, err, h)
+	f.Fuzz(func(t *testing.T, s string) {
+		h, err := parseHeader(s)
+		if err == nil && !strings.HasPrefix(s, h.comment()) {
+			t.Fatalf("parseHeader(%q) = %+v, which renders as %q", s, h, h.comment())
 		}
 	})
 }
