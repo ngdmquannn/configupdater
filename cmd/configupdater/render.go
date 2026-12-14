@@ -19,14 +19,19 @@ import (
 	"github.com/ngdmquannn/configupdater/internal/validate"
 )
 
-const renderUsage = `usage: configupdater render --config FILE --gitops DIR [--source REF] [--digest SHA] [--check] FILE
+const renderUsage = `usage: configupdater render --config FILE --gitops DIR [--source REF --digest SHA] [--check] FILE
 
 Renders FILE, an app-config.yaml, into <target>/app-config/ for every target
 of the ConfigUpdater in --config, inside the GitOps checkout --gitops. Nothing
 is written if any check fails. With --check, nothing is written either; out
-of date directories are listed and count as problems.
+of date directories are listed and count as problems. --check without
+--source and --digest compares against the header already in the first
+target directory that has a usable one; give both flags or neither.
 Exit status: 0 written or unchanged, 1 problems found, 2 usage or I/O error.
 `
+
+// localSource is the source render records without --source.
+const localSource = "local"
 
 // maxTargets bounds how many directories one render builds.
 const maxTargets = 100
@@ -43,7 +48,7 @@ func renderCommand(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() { fmt.Fprint(stderr, renderUsage) }
 	configPath := fs.String("config", "", "ConfigUpdater file")
 	gitops := fs.String("gitops", "", "GitOps checkout to write into")
-	source := fs.String("source", "local", "artifact reference recorded in the header")
+	source := fs.String("source", localSource, "artifact reference recorded in the header")
 	digest := fs.String("digest", "", "artifact digest recorded in the header")
 	check := fs.Bool("check", false, "report out of date directories instead of writing")
 	if err := fs.Parse(args); err != nil {
@@ -54,6 +59,11 @@ func renderCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	if *configPath == "" || *gitops == "" || fs.NArg() != 1 {
 		return usageErrorFor(stderr, "render", "render needs --config, --gitops and one app-config.yaml")
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if *check && set["source"] != set["digest"] {
+		return usageErrorFor(stderr, "render", "--check needs both --source and --digest, or neither to compare against the header")
 	}
 	file := fs.Arg(0)
 
@@ -94,7 +104,11 @@ func renderCommand(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if *check {
-		return checkJobs(stdout, stderr, *gitops, h, jobs)
+		var reasons map[string]string
+		if !set["source"] {
+			h, reasons = headerFromTargets(*gitops, h, cu.Spec.Source.Repository, jobs)
+		}
+		return checkJobs(stdout, stderr, *gitops, h, reasons, jobs)
 	}
 	for _, j := range jobs {
 		changed, err := component.Write(filepath.Join(*gitops, j.dir), h, j.patches)
@@ -111,10 +125,16 @@ func renderCommand(args []string, stdout, stderr io.Writer) int {
 }
 
 // checkJobs lists every target whose app-config differs from what render
-// would write, without writing.
-func checkJobs(stdout, stderr io.Writer, gitops string, h component.Header, jobs []renderJob) int {
+// would write, without writing. A directory in reasons is out of date
+// without comparing, and its line names the reason.
+func checkJobs(stdout, stderr io.Writer, gitops string, h component.Header, reasons map[string]string, jobs []renderJob) int {
 	code := exitOK
 	for _, j := range jobs {
+		if reason, ok := reasons[j.dir]; ok {
+			fmt.Fprintf(stdout, "%s/%s: out of date (%s)\n", j.dir, manifest.ComponentDir, reason)
+			code = exitViolations
+			continue
+		}
 		ok, err := component.UpToDate(filepath.Join(gitops, j.dir), h, j.patches)
 		if err != nil {
 			return usageErrorFor(stderr, "render", "%s: %v", j.dir, err)
