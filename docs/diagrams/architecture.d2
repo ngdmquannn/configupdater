@@ -1,0 +1,149 @@
+# Rendered to docs/assets/architecture-{light,dark}.svg by docs/diagrams/render.sh.
+# render.sh swaps the vars below for the dark variant. Indigo marks the code,
+# teal what ConfigUpdater writes, grey the CI lane. hack/verify.sh architecture
+# fails when a directory under internal/ or api/ has no box here.
+vars: {
+  group-fill: "#F5F7FC"
+  group-stroke: "#DCE2F2"
+  core: "#35508E"
+}
+direction: right
+style.fill: transparent
+
+classes: {
+  group: {
+    style: {
+      fill: ${group-fill}
+      stroke: ${group-stroke}
+      border-radius: 16
+      font-color: "#557DCE"
+      bold: true
+    }
+  }
+  file: {
+    shape: page
+    style: {
+      fill: "#FFFFFF"
+      stroke: "#557DCE"
+      font-color: "#202843"
+    }
+  }
+  core: {
+    style: {
+      fill: ${core}
+      stroke: ${core}
+      font-color: "#FFFFFF"
+      border-radius: 14
+      font-size: 18
+      bold: true
+    }
+  }
+  command: {
+    style: {
+      fill: "#557DCE"
+      stroke: "#557DCE"
+      font-color: "#FFFFFF"
+      border-radius: 8
+      bold: true
+    }
+  }
+  pkg: {
+    style: {
+      fill: "#FFFFFF"
+      stroke: "#557DCE"
+      font-color: "#202843"
+      border-radius: 8
+    }
+  }
+  deploy-file: {
+    shape: page
+    style: {
+      fill: "#E7FAF6"
+      stroke: "#14C5AC"
+      font-color: "#0B5E52"
+    }
+  }
+  ci: {
+    style: {
+      fill: "#FFFFFF"
+      stroke: "#6B7699"
+      font-color: "#202843"
+      border-radius: 8
+      font-size: 14
+    }
+  }
+  flow: {
+    style: {
+      stroke: "#557DCE"
+      stroke-width: 2
+      font-size: 15
+      font-color: "#6B7699"
+    }
+  }
+  flow-deploy: {
+    style: {
+      stroke: "#14C5AC"
+      stroke-width: 2
+      font-size: 15
+      font-color: "#6B7699"
+    }
+  }
+}
+
+inputs: Inputs {
+  class: group
+  appconfig: app-config.yaml {class: file}
+  cu: ConfigUpdater {class: file}
+  schema: flag schema {class: file}
+  gitops: GitOps checkout {class: file}
+}
+
+cli: cmd/configupdater {
+  class: group
+  lint: lint {class: command}
+  render: render {class: command}
+}
+
+parse: Parse {
+  class: group
+  appconfig: "internal/appconfig\nparse and merge" {class: pkg}
+  api: "api/v1alpha1\nConfigUpdater types" {class: pkg}
+  flagschema: "internal/flagschema\nimage flag schema" {class: pkg}
+}
+
+check: Check {
+  class: group
+  validate: "internal/validate\nAppConfig rules" {class: pkg}
+  policy: "internal/policy\nallow and deny globs" {class: pkg}
+  names: "internal/names\nobject names" {class: pkg}
+}
+
+build: Build and write {
+  class: group
+  render: "internal/render\nargs or env" {class: pkg}
+  manifest: "internal/manifest\nkustomize build" {class: pkg}
+  component: "internal/component\npatches" {class: pkg}
+}
+
+output: "<target>/app-config/" {class: deploy-file}
+
+inputs.appconfig -> cli: lint, render {class: flow}
+inputs.cu -> cli.render {class: flow}
+inputs.schema -> cli.lint {class: flow}
+inputs.gitops -> build.manifest {class: flow}
+cli -> parse {class: flow}
+parse -> check {class: flow}
+check -> build: render only {class: flow}
+build.component -> output: write {class: flow-deploy}
+
+# A separate lane: the workflows that check every change and build releases.
+ci: CI on GitHub Actions {
+  class: group
+  near: bottom-center
+  grid-columns: 4
+  grid-gap: 24
+  workflow: "CI, on pull request and push\nTest, Lint, Repo checks,\nCommit messages" {class: ci}
+  security: "Security, on pull request, push and weekly\nCodeQL, Govulncheck,\nDependency review, Gitleaks" {class: ci}
+  scorecard: "Scorecard, on develop and weekly\nOpenSSF supply-chain rating" {class: ci}
+  release: "Release, on a vX.Y.Z tag\ngoreleaser, SBOM, cosign" {class: ci}
+}

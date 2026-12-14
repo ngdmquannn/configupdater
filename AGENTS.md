@@ -12,6 +12,7 @@ The source of truth for behavior is [docs/proposals/0001-configupdater.md](docs/
 
 - `README.md`: short landing page; links out instead of repeating docs
 - `docs/problem.md`, `docs/concepts.md`, `docs/faq.md`: explanation pages for users
+- `docs/architecture.md`: the packages, the lint and render flows and CI, with a diagram
 - `docs/proposals/`: design proposals (KEP style)
 - `docs/decisions/`: decision records for changes to the proposal
 - `docs/status.md`: current phase, next steps, open questions
@@ -31,6 +32,7 @@ The source of truth for behavior is [docs/proposals/0001-configupdater.md](docs/
 | `examples/` | The proposal's API section; the fixture must still build |
 | Docs or README | The Writing section below |
 | Diagrams | The Diagrams section below |
+| New package, flow or external system | docs/architecture.md and its diagram |
 
 ## Decisions that must not drift
 
