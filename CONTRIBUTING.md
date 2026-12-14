@@ -25,10 +25,14 @@ The script builds the CLI for the node, pushes `test/e2e/gitops` as an OCI artif
 
 - **`publish`**: pushes `test/e2e/app-config/v1.yaml` as AppConfig `dev-1-<rev>`, then runs `examples/ci/render-newest.sh` and `examples/ci/publish-oci.sh` in the node. Once Argo CD syncs the new digest, the Deployment and its newest pod must run with `--e2e-message=v1`. The published tree must have no `.git` and pass `configupdater render --check` without flags.
 - **`update`**: does the same with `v2.yaml` as `dev-2-<rev>` and expects `--e2e-message=v2`.
+- **`denied`**: pushes `denied.yaml`, whose `e2e-secret-token` flag the policy denies, as `dev-3-<rev>`. `render-newest.sh` must exit 1 and leave the checkout as it was. The gitops tags and the `dev` digest don't change, and after a hard refresh Argo CD still runs the same revision and args. Then `v2.yaml` as `dev-4-<rev>` rolls forward.
+- **`unchanged`**: runs both scripts again with no new AppConfig. `publish-oci.sh` must print `already holds this tree; nothing pushed`, and the gitops tags and the `dev` digest stay the same.
+- **`ordering`**: pushes seqs 9 and 10, then a late `dev-3-3333333`. The job must render `dev-10-<rev>` and roll out `--e2e-message=v1`. Then it renders the late seq 3 and runs `publish-oci.sh` with `TAG_SEQ` 3, which must leave `dev` on seq 10.
+- **`tie`**: pushes `dev-11-1111111` and `dev-11-2222222`. `render-newest.sh` must exit 1 and nothing publishes. Then `dev-12-<rev>` rolls forward.
 
 The node has no `git`, so the cases run `publish-oci.sh` with `PUBLISH_WITHOUT_GIT=1`. The git mode that production uses is covered by `test/ci-scripts/run.sh`, which `hack/verify.sh scripts` runs without a cluster. To add a case, write a `case_<name>` function in the Cases section of `hack/e2e/kind.sh` and add its name to `all_cases`.
 
-When the cases finish, the script deletes everything it created. It only creates objects named `configupdater-e2e*` with the label `app.kubernetes.io/managed-by: configupdater-e2e`, and it stops if a same-named object exists without that label.
+When the cases finish, the script deletes everything it created. It only creates objects named `configupdater-e2e*` with the label `app.kubernetes.io/managed-by: configupdater-e2e`, and it stops if a same-named object exists without that label. Before setup it records a count and hash of every other Application, AppProject and namespace name. The run fails unless, after cleanup, each of its own names is NotFound and the other names match that record.
 
 Settings are environment variables with defaults, listed at the top of the script. The ones you'll use most:
 

@@ -70,15 +70,15 @@ check_actions() {
   echo "Example actions"
   # Dependabot updates .github/workflows only, so every action an example
   # workflow uses must be pinned to a SHA one of those workflows pins.
-  local pinned ref mismatch=0
-  pinned=$(grep -hoE '^[^#]*uses: *[^ ]+' .github/workflows/*.yml | sed -E 's/.*uses: *//' | grep -E '@[0-9a-f]{40}$' | sort -u)
-  while read -r ref; do
-    [ -n "$ref" ] || continue
-    grep -qxF -- "$ref" <<<"$pinned" && continue
-    bad "examples/ci uses $ref; .github/workflows pins $(grep -F -- "${ref%@*}@" <<<"$pinned" | tr '\n' ' ' | sed 's/ $//' | grep . || echo nothing for it)"
-    mismatch=1
-  done < <(grep -hoE '^[^#]*uses: *[^ ]+' examples/ci/*.yml | sed -E 's/.*uses: *//' | sort -u)
-  [ "$mismatch" = 0 ] && pass "examples/ci pins the action SHAs .github/workflows pins"
+  if ! python3 -I -c 'import yaml' 2>/dev/null; then
+    if [ -n "${CI-}" ]; then bad "PyYAML not installed (required in CI)"
+    else warn "PyYAML not installed"; fi
+    return
+  fi
+  if python3 -I hack/check-actions.py .; then pass "examples/ci pins the action SHAs .github/workflows pins"
+  else bad "examples/ci uses an action .github/workflows doesn't pin (hack/check-actions.py)"; fi
+  if test/check-actions/run.sh; then pass "hack/check-actions.py passes test/check-actions"
+  else bad "test/check-actions/run.sh failed"; fi
 }
 
 check_fixture() {
@@ -96,7 +96,7 @@ check_fixture() {
 
 check_scripts() {
   echo "Shell scripts"
-  local scripts=(examples/ci/*.sh hack/e2e/kind.sh test/ci-scripts/run.sh test/ci-scripts/oras)
+  local scripts=(examples/ci/*.sh hack/e2e/kind.sh test/ci-scripts/run.sh test/ci-scripts/oras test/check-actions/run.sh)
   # CI must run shellcheck; only a local run may skip it.
   if ! command -v shellcheck >/dev/null; then
     if [ -n "${CI-}" ]; then bad "shellcheck not installed (required in CI)"
