@@ -74,7 +74,7 @@ in_node() { docker exec -i "$E2E_NODE" "$@"; }
 kn() { in_node kubectl --kubeconfig /etc/kubernetes/admin.conf "$@"; }
 template() {
   in_node sed -e "s|__PREFIX__|$E2E_PREFIX|g" -e "s|__ARGOCD_NS__|$E2E_ARGOCD_NS|g" \
-    -e "s|__REGISTRY__|$E2E_REGISTRY|g" -e "s|__REPO__|$repo|g" -e "s|__APP_PATH__|$E2E_APP_PATH|g" <"$1"
+    -e "s|__REPO__|$repo|g" -e "s|__APP_PATH__|$E2E_APP_PATH|g" <"$1"
 }
 deploy_field() { kn -n "$E2E_PREFIX" get deployment configupdater-e2e -o "jsonpath=$1"; }
 app_state() {
@@ -114,8 +114,9 @@ state() {
     -o 'jsonpath={.metadata.name}/{.metadata.labels.app\.kubernetes\.io/managed-by}') || return 1
   case $s in "") echo absent ;; "$2/$label") echo owned ;; *) echo foreign ;; esac
 }
-# Every object, in cleanup order: the AppProject must outlive the Application.
-objects="$app:$E2E_PREFIX namespaces:$E2E_PREFIX $project:$E2E_PREFIX secrets:$E2E_PREFIX-repo"
+refused=$E2E_PREFIX-refused # an Application the AppProject must refuse
+# Every object, in cleanup order: the AppProject must outlive the Applications.
+objects="$app:$E2E_PREFIX $app:$refused namespaces:$E2E_PREFIX $project:$E2E_PREFIX secrets:$E2E_PREFIX-repo"
 
 # snapshot prints the count and hash of every Application, AppProject and
 # namespace name except the three this run owns, so cleanup can prove it left
@@ -183,20 +184,22 @@ cleanup() {
   return "$rc"
 }
 
-# delete KIND NAME removes an owned object and waits until it's gone.
+# delete KIND NAME [STEP] removes an owned object and waits until it's
+# gone. STEP starts each log line: cleanup by default, or setup.
 delete() {
+  del_step=${3:-cleanup}
   s=$(state "$1" "$2") || return 1
   case $s in
     absent) return 0 ;;
-    foreign) log "cleanup: $1/$2 has no managed-by label, left alone"; return 1 ;;
+    foreign) log "$del_step: $1/$2 has no managed-by label, left alone"; return 1 ;;
   esac
   case $1 in "$app") wait=120s ;; namespaces) wait=60s ;; *) wait=30s ;; esac
   ns=$E2E_ARGOCD_NS; [ "$1" != namespaces ] || ns="" # namespaces are cluster-scoped
   kn ${ns:+-n "$ns"} delete "$1" "$2" --wait=false >/dev/null || return 1
   if kn ${ns:+-n "$ns"} wait --for=delete "$1/$2" --timeout="$wait" >/dev/null 2>&1; then
-    log "cleanup: $1/$2 deleted"; return 0
+    log "$del_step: $1/$2 deleted"; return 0
   fi
-  log "cleanup: $1/$2 still there after $wait"
+  log "$del_step: $1/$2 still there after $wait"
   conditions "$1" "$2"
   if [ "$1" = "$app" ]; then # never patch anything but our own Application
     kn -n "$E2E_ARGOCD_NS" patch "$app" "$2" --type=json \
@@ -266,14 +269,32 @@ setup() {
 
   # create, not apply: an object someone made since the label check fails
   # the run instead of being taken over.
-  log "creating the namespace, repo-creds Secret, AppProject and Application"
-  for f in namespace repo-creds appproject application; do
+  log "creating the namespace, repository Secret, AppProject and Application"
+  for f in namespace repository appproject application; do
     template "$root/test/e2e/argocd/$f.yaml" | kn create -f - >/dev/null
   done
   wait_synced "$digest"
   kn -n "$E2E_PREFIX" rollout status deployment/configupdater-e2e --timeout=60s >/dev/null || fail "rollout did not finish"
   expect "Deployment args" '["--v=2"]' "$(deploy_field '{.spec.template.spec.containers[?(@.name=="app")].args}')"
   expect "Deployment image" "$E2E_IMAGE" "$(deploy_field '{.spec.template.spec.containers[?(@.name=="app")].image}')"
+  expect_refused
+}
+
+# expect_refused checks that Argo CD can't read the run's app-config
+# repository. No webhook checks Applications, so a server dry run passes;
+# instead the controller marks the Application with InvalidSpecError.
+expect_refused() {
+  template "$root/test/e2e/argocd/refused-application.yaml" | kn create -f - >/dev/null
+  refused_deadline=$(($(date +%s) + E2E_TIMEOUT))
+  while :; do
+    refused_out=$(kn -n "$E2E_ARGOCD_NS" get "$app" "$refused" -o \
+      'jsonpath={range .status.conditions[*]}{.type}: {.message}{"\n"}{end}') || fail "can't read $app/$refused"
+    [ -z "$refused_out" ] || break
+    [ "$(date +%s)" -lt "$refused_deadline" ] || fail "$app/$refused has no condition after ${E2E_TIMEOUT}s"
+    sleep 1
+  done
+  expect_in "$app/$refused" "InvalidSpecError: application repo oci://$repo/app-config is not permitted in project '$E2E_PREFIX'" "$refused_out"
+  delete "$app" "$refused" setup || fail "could not delete $app/$refused"
 }
 
 # Helpers for the cases.

@@ -21,7 +21,7 @@ For anything larger than a typo, open an issue before you send a pull request. T
 hack/e2e/kind.sh run
 ```
 
-The script builds the CLI for the node, pushes `test/e2e/gitops` as an OCI artifact, and waits until Argo CD syncs it and the Deployment runs with `--v=2`. Then it runs the cases in order, each from the state the one before left:
+The script builds the CLI for the node, pushes `test/e2e/gitops` as an OCI artifact, and waits until Argo CD syncs it and the Deployment runs with `--v=2`. Its AppProject allows only the run's `gitops` repository, and a `repository` Secret holds the settings for that URL. Setup also checks that the AppProject refuses an Application for the run's `app-config` repository. Then it runs the cases in order, each from the state the one before left:
 
 - **`publish`**: pushes `test/e2e/app-config/v1.yaml` as AppConfig `dev-1-<rev>`, then runs `examples/ci/render-newest.sh` and `examples/ci/publish-oci.sh` in the node. Once Argo CD syncs the new digest, the Deployment and its newest pod must run with `--e2e-message=v1`. The published tree must have no `.git` and pass `configupdater render --check` without flags.
 - **`update`**: does the same with `v2.yaml` as `dev-2-<rev>` and expects `--e2e-message=v2`.

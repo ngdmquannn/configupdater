@@ -1,0 +1,18 @@
+# Points at the run's app-config repository, which the AppProject must not
+# permit. The script creates it, expects InvalidSpecError and deletes it.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: __PREFIX__-refused
+  namespace: __ARGOCD_NS__
+  labels:
+    app.kubernetes.io/managed-by: configupdater-e2e
+spec:
+  project: __PREFIX__
+  source:
+    repoURL: oci://__REPO__/app-config
+    targetRevision: dev
+    path: .
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: __PREFIX__
