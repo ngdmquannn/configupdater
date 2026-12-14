@@ -30,12 +30,21 @@
 # none in its environment: it parses developer YAML.
 #
 # The pull request job pushes with GITHUB_TOKEN. Turn on "Allow GitHub
-# Actions to create and approve pull requests" in the repository settings
-# and leave configupdater/* unprotected. Protect main with required code
-# owner review and required status checks: a pull request that
-# GITHUB_TOKEN opens or updates starts no workflow, so its checks don't
-# run until someone closes and reopens it or pushes to it, and that
-# setting would let a workflow approve its own pull request.
+# Actions to create and approve pull requests" in the repository settings.
+# configupdater/* can't be limited to this job: every workflow on every
+# branch shares GITHUB_TOKEN, and a ruleset can't name it as a bypass
+# actor. To harden it, push with a GitHub App token instead (Contents and
+# Pull requests: write, its key in the configupdater-<env> Environment),
+# and add a ruleset on configupdater/** that restricts creations, updates
+# and deletions, with only the app on the bypass list. The app can
+# force-push, and its pull requests start workflows. Rulesets in a private
+# repository need GitHub Pro, Team or Enterprise.
+#
+# Protect main with required code owner review and required status
+# checks: a pull request that GITHUB_TOKEN opens or updates starts no
+# workflow, so its checks don't run until someone closes and reopens it or
+# pushes to it, and that setting would let a workflow approve its own pull
+# request.
 #
 # Turn on tag immutability for CONFIG_REPO, and for PUBLISH_REPO with
 # MOVING_TAG excluded.

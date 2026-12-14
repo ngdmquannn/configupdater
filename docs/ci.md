@@ -46,7 +46,8 @@ Render parses YAML a developer wrote, so the examples run `render-newest.sh` und
 The GitLab jobs rely on these project settings:
 
 - `PUBLISH_BRANCH` (`main` in the example) is a protected branch, and every credential is a protected, masked variable, so only pipelines on that branch see them. It's also the merge request's target branch.
-- `configupdater/*` stays unprotected. The merge request job force-pushes `configupdater/<name>` with a Developer token, and a person merges the result into the protected branch.
+- On Premium or Ultimate, protect `configupdater/*` with **Allowed to merge** set to **No one** and **Allowed to push and merge** set to the bot user of the project access token. Turn on **Allowed to force push**, because each newer configuration replaces the branch.
+- On Free, leave `configupdater/*` unprotected. Free can only protect by role, so every Developer could push there. Protected variables also reach pipelines on protected branches, so a Developer could push an edited `.gitlab-ci.yml` to `configupdater/x` and read them.
 - `configupdater-dev` and `configupdater-prod` are protected environments, which need GitLab Premium or Ultimate. Scope each credential to the one environment whose job needs it. Then the OCI job never sees `GITOPS_PUSH_TOKEN` and the merge request job never sees `PUBLISH_PUSH_PASSWORD`.
 - In **Settings > CI/CD > Variables**, set **Minimum role to use pipeline variables** to **No one allowed**. It covers the triggers API too, so a trigger or schedule can't override `CONFIG_REPO`, `CONFIGUPDATER_URL` or any other variable.
 - Keep `PUBLISH_REPO` out of the GitOps project's own container registry, or make sure `CI_JOB_TOKEN` can't push there. Every job of the project holds that token.
@@ -58,7 +59,14 @@ To render as soon as an AppConfig is published, add the optional `trigger-render
 
 Each GitHub job uses a protected Environment, `configupdater-dev` or `configupdater-prod`, that allows only `main` to deploy. The Environment holds the registry credentials and variables. In a private repository, Environment secrets and branch policies need GitHub Pro, Team or Enterprise.
 
-For the pull request job, turn on **Allow GitHub Actions to create and approve pull requests**. Protect `main`, the target branch, with required code owner review and required status checks. Leave `configupdater/*` unprotected, because the job force-pushes `configupdater/<name>` with `GITHUB_TOKEN`. A pull request that `GITHUB_TOKEN` opens or updates starts no workflow. Its checks run only after someone closes and reopens it or pushes to it.
+For the pull request job, turn on **Allow GitHub Actions to create and approve pull requests**. Protect `main`, the target branch, with required code owner review and required status checks. A pull request that `GITHUB_TOKEN` opens or updates starts no workflow. Its checks run only after someone closes and reopens it or pushes to it.
+
+The example can't limit `configupdater/*` to this job. Every workflow on every branch shares `GITHUB_TOKEN`, and a ruleset can't name it as a bypass actor. To harden this, push with a GitHub App token instead:
+
+- Give the app **Contents** and **Pull requests** write access, and keep its key in the `configupdater-<env>` Environment.
+- Add a ruleset on `configupdater/**` that restricts creations, updates and deletions, with only the app on the bypass list.
+
+The app can force-push, and its pull requests start checks. Rulesets in a private repository need GitHub Pro, Team or Enterprise.
 
 The workflow runs on a push to `main`, every 15 minutes and on `workflow_dispatch`. To start it from the application workflow, add a step that runs:
 
@@ -67,6 +75,8 @@ gh workflow run configupdater-render.yml --repo example/shop-gitops --ref main
 ```
 
 Give that step a fine-grained token for the GitOps repository with only **Actions: write**. It can start, re-run, cancel or disable workflows and delete their runs, logs and artifacts, but it can't push code. Because the job logs are now your deployment record, alert on workflow disable and log deletion events in the audit log. The workflow takes no inputs, so the token can't change what it does.
+
+The [proposal](proposals/0001-configupdater.md#pull-request-mode) says `configupdater/*` SHOULD be protected so only the bot can push. GitLab Free and the `GITHUB_TOKEN` example are the two exceptions above.
 
 ### Run one job per environment at a time
 
