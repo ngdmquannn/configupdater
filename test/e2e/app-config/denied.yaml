@@ -1,0 +1,11 @@
+# An AppConfig the e2e ConfigUpdater policy rejects: its denyFlags list
+# e2e-secret-*. The e2e pushes it as tag dev-3-<rev>, and render must refuse
+# it before anything reaches the cluster.
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: AppConfig
+
+workloads:
+  app:
+    flags:
+      e2e-message: denied
+      e2e-secret-token: not-for-the-cluster
