@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/ngdmquannn/configupdater/internal/manifest"
 )
@@ -74,14 +75,11 @@ func readKustomization(dir string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, full(&fs.PathError{Op: "read", Path: name, Err: errors.New("not a regular file (a symlink?)")})
 	}
-	f, err := root.Open(name)
+	f, err := openRegular(root, name, info)
 	if err != nil {
 		return nil, full(err)
 	}
 	defer f.Close() // read-only; nothing to flush
-	if opened, err := f.Stat(); err != nil || !os.SameFile(info, opened) {
-		return nil, full(&fs.PathError{Op: "read", Path: name, Err: errors.New("changed while opening it")})
-	}
 	data, err := io.ReadAll(io.LimitReader(f, maxHeaderFile+1))
 	if err != nil {
 		return nil, full(err)
@@ -90,6 +88,21 @@ func readKustomization(dir string) ([]byte, error) {
 		return nil, full(&fs.PathError{Op: "read", Path: name, Err: fmt.Errorf("larger than %d KiB", maxHeaderFile>>10)})
 	}
 	return data, nil
+}
+
+// openRegular opens name and checks that it is still the regular file that
+// info describes. It opens without blocking, so a FIFO swapped in after the
+// Lstat can't hang it; the flag changes nothing for a regular file.
+func openRegular(root *os.Root, name string, info fs.FileInfo) (*os.File, error) {
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	if opened, err := f.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		_ = f.Close() // read-only; nothing to flush
+		return nil, &fs.PathError{Op: "read", Path: name, Err: errors.New("changed while opening it")}
+	}
+	return f, nil
 }
 
 // parseHeader is the inverse of Header.comment.
