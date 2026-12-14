@@ -37,7 +37,7 @@
 # so. Cleanup on exit proves that only names outside this run remain: every
 # owned name is NotFound and the other names match the snapshot taken before
 # setup. Cases share one shell: name a case's variables after it
-# (denied_tags in case_denied).
+# (denied_args in case_denied).
 # shellcheck disable=SC2016 # the sh -c scripts expand their own arguments
 set -eu
 
@@ -86,11 +86,12 @@ conditions() {
     'jsonpath={range .status.conditions[*]}{.type}: {.message}{"\n"}{end}{.status.operationState.message}' >&2 || true
 }
 
-# wait_synced DIGEST waits until Argo CD has synced DIGEST and the app is
-# Healthy. Health alone says Healthy before anything deploys. A failed read
+# wait_synced DIGEST [DEADLINE] waits until Argo CD has synced DIGEST and
+# the app is Healthy, until DEADLINE in seconds since the epoch (E2E_TIMEOUT
+# from now). Health alone says Healthy before anything deploys. A failed read
 # is retried until the deadline; a failed sync or Degraded health stops it.
 wait_synced() {
-  want="Synced $1 Succeeded Healthy" last="" deadline=$(($(date +%s) + E2E_TIMEOUT))
+  want="Synced $1 Succeeded Healthy" last="" deadline=${2:-$(($(date +%s) + E2E_TIMEOUT))}
   while :; do
     got=$(app_state) || got="could not read the Application"
     [ "$got" != "$want" ] || break
@@ -307,15 +308,18 @@ publish_oci() { ci publish-oci "$node_dir/gitops" "$repo/gitops" dev "$1" "${2:-
 # sync_to DIGEST makes Argo CD re-read tag dev and waits for the rollout.
 # Argo CD removes the refresh annotation once it has re-read the tag, so a
 # DIGEST that didn't change is checked against a fresh read, not an old one.
+# The refresh and the sync share one deadline, E2E_TIMEOUT from now.
 sync_to() {
   kn -n "$E2E_ARGOCD_NS" annotate "$app" "$E2E_PREFIX" argocd.argoproj.io/refresh=hard --overwrite >/dev/null
   sync_deadline=$(($(date +%s) + E2E_TIMEOUT))
-  while [ -n "$(kn -n "$E2E_ARGOCD_NS" get "$app" "$E2E_PREFIX" \
-    -o 'jsonpath={.metadata.annotations.argocd\.argoproj\.io/refresh}')" ]; do
+  while :; do
+    sync_ann=$(kn -n "$E2E_ARGOCD_NS" get "$app" "$E2E_PREFIX" \
+      -o 'jsonpath={.metadata.annotations.argocd\.argoproj\.io/refresh}') || fail "can't read $app/$E2E_PREFIX"
+    [ -n "$sync_ann" ] || break
     [ "$(date +%s)" -lt "$sync_deadline" ] || fail "Argo CD didn't refresh within ${E2E_TIMEOUT}s"
     sleep 1
   done
-  wait_synced "$1"
+  wait_synced "$1" "$sync_deadline"
   kn -n "$E2E_PREFIX" rollout status deployment/configupdater-e2e --timeout=60s >/dev/null || fail "rollout did not finish"
 }
 
@@ -400,7 +404,8 @@ expect_unpublished() {
 # say NEEDLE and leave the checkout as it was. A CI job stops there, so
 # nothing publishes; the gitops tags and tag dev must not change.
 expect_rejected() {
-  rej_tags=$(tags gitops) rej_tree=$(tree_sum)
+  rej_tags=$(tags gitops)
+  rej_tree=$(tree_sum)
   rej_out=$(render_newest 2>&1) && rej_rc=0 || rej_rc=$?
   show "$rej_out"
   expect "render-newest.sh exit status" 1 "$rej_rc"
@@ -470,7 +475,7 @@ case_ordering() {
   roll_out 10 '["--v=2","--e2e-message=v1"]'
 
   ordering_tags=$(tags gitops)
-  render_tag dev-3-3333333
+  render_tag dev-3-3333333 || fail "render of dev-3-3333333 failed"
   ordering_out=$(publish_oci 3 3333333) || { ordering_rc=$?; show "$ordering_out"; fail "publish-oci.sh exited $ordering_rc"; }
   show "$ordering_out"
   expect_in "publish-oci.sh" "seq 10 is above 3; nothing pushed" "$ordering_out"
