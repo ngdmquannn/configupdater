@@ -24,6 +24,7 @@ const (
 	RulePassthrough     = "passthrough"
 	RuleDuplicate       = "duplicate"
 	RuleRender          = "render"
+	RuleUnselected      = "unselected"
 )
 
 // finding is what a rule reports about one entry.
