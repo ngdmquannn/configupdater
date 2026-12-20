@@ -121,7 +121,7 @@ check_promtool() {
 
 check_scripts() {
   echo "Shell scripts"
-  local scripts=(examples/ci/*.sh hack/e2e/kind.sh hack/install-syft.sh test/ci-scripts/run.sh test/ci-scripts/oras test/check-actions/run.sh test/install-syft/run.sh)
+  local scripts=(examples/ci/*.sh hack/e2e/kind.sh hack/install-syft.sh hack/install-scanner.sh test/ci-scripts/run.sh test/ci-scripts/oras test/check-actions/run.sh test/install-syft/run.sh test/install-scanner/run.sh)
   # CI must run shellcheck; only a local run may skip it.
   if ! command -v shellcheck >/dev/null; then
     if [ -n "${CI-}" ]; then bad "shellcheck not installed (required in CI)"
@@ -134,6 +134,9 @@ check_scripts() {
   # hack/install-syft.sh against a stub curl; no network.
   if test/install-syft/run.sh; then pass "hack/install-syft.sh passes test/install-syft"
   else bad "test/install-syft/run.sh failed"; fi
+  # hack/install-scanner.sh against a stub curl; no network.
+  if test/install-scanner/run.sh; then pass "hack/install-scanner.sh passes test/install-scanner"
+  else bad "test/install-scanner/run.sh failed"; fi
 }
 
 check_pins() {
