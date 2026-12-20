@@ -32,6 +32,8 @@ variables:
     - curl -fsSL -o /tmp/configupdater.tar.gz "$CONFIGUPDATER_URL"
     - echo "$CONFIGUPDATER_SHA256  /tmp/configupdater.tar.gz" | sha256sum -c -
     - tar -xzf /tmp/configupdater.tar.gz -C /usr/local/bin configupdater
+    # Show which build runs in the job log.
+    - configupdater version
 
 # The existing build job runs only when code changes. GitLab rules have no
 # negation, so list the code paths instead of excluding app-config.yaml.

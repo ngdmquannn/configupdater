@@ -22,12 +22,19 @@ These shipped in the v0.1.0 release:
 - **CI guide**: [ci.md](ci.md) sets up the render job, points Argo CD at the artifact and reads the job log.
 - **Release dry run**: a CI job runs the release steps on every pull request, with goreleaser in snapshot mode. It fails if a step leaves a file in the checkout. A file the syft download left in the checkout broke the first `v0.1.0` tag run, which published nothing. [#30](https://github.com/ngdmquannn/configupdater/pull/30) fixed it and added this job, now a required check on `main` and `release`.
 
+## Done for v0.1.1
+
+These are on `develop` and ship in the next release:
+
+- **Version command**: `configupdater version` and `--version` print the version, commit and commit date of the build ([#33](https://github.com/ngdmquannn/configupdater/issues/33), [lint.md](lint.md#check-the-installed-version)). `render-newest.sh` and the lint CI example print it in the job log.
+- **Release changelog**: comes from `git log`, so it needs no token. It leaves out merge, docs, chore, test, ci and style commits and groups the rest into security fixes, features, bug fixes and other changes (#33).
+- **Release dry run**: also runs `goreleaser check`, checks the line the snapshot binary prints, and renders and checks the changelog.
+
 ## Next
 
 1. Ship [v0.1.x](https://github.com/ngdmquannn/configupdater/milestone/3) patches:
    - [#9](https://github.com/ngdmquannn/configupdater/issues/9): Jobs and CronJobs, `configKey`, a problem for AppConfig keys no target selects, and a typed flag schema checked by `render --schema`, each needing a decision record
    - [#5](https://github.com/ngdmquannn/configupdater/issues/5): a command that checks rendered manifests against the flag schema
-   - [#33](https://github.com/ngdmquannn/configupdater/issues/33): a `version` command and a release changelog grouped by commit type
 2. Build the controller in [v0.2.0](https://github.com/ngdmquannn/configupdater/milestone/1): the registry client, `Direct` write-back, the container image, `install.yaml` and install docs. It replaces the CI scripts.
 
 After that, [v0.3.0](https://github.com/ngdmquannn/configupdater/milestone/4) adds merge requests from the controller, the Helm chart and integration docs. [Later](https://github.com/ngdmquannn/configupdater/milestone/5) holds what bigger adopters need: configuration files mounted into the pod ([#3](https://github.com/ngdmquannn/configupdater/issues/3)) and structural changes such as a new shard ([#4](https://github.com/ngdmquannn/configupdater/issues/4)).

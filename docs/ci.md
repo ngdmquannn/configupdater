@@ -178,6 +178,7 @@ The job log is the only place a run reports anything. This log comes from runnin
 
 ```text
 render-newest: rendering registry.example.com/game/arena-config:dev-43-5b6c2d01 (sha256:...)
+configupdater v0.1.1 (commit 85c737d1a2b3, 2026-12-21T10:00:00Z)
 shard-1/app-config: written
 TAG=dev-43-5b6c2d01
 SEQ=43
@@ -194,6 +195,7 @@ A configuration the policy rejects stops at render, and nothing is published:
 
 ```text
 render-newest: rendering registry.example.com/game/arena-config:dev-44-5b6c2d01 (sha256:...)
+configupdater v0.1.1 (commit 85c737d1a2b3, 2026-12-21T10:00:00Z)
 shard-1: dev/server/ARENA_ADMIN_KEY: denied by the ConfigUpdater policy
 ```
 

@@ -26,6 +26,22 @@ sha256sum --ignore-missing -c checksums.txt
 
 In CI, pin the archive's SHA-256 instead, as the [CI example](../examples/ci/gitlab-ci.yml) does with `CONFIGUPDATER_SHA256`.
 
+### Check the installed version
+
+From v0.1.1, `configupdater version` prints one line on standard output and exits 0; `configupdater --version` does the same. The binary from a release archive prints the tag, the commit and the commit date:
+
+```text
+configupdater v0.1.1 (commit 85c737d1a2b3, 2026-12-21T10:00:00Z)
+```
+
+Other builds print what Go recorded:
+
+- **`go install` at a tag**: the tag only, `configupdater v0.1.1`
+- **`go build` in a checkout**: a pseudo-version, the commit and its date; `-dirty` marks uncommitted changes, as in `(commit 85c737d1a2b3-dirty, 2026-12-21T10:00:00Z)`
+- **No build information**: `configupdater devel`
+
+The [CI example](../examples/ci/gitlab-ci.yml) runs it before `lint`, so the job log shows which build checked the file.
+
 ## Check the file
 
 Run it with the path to the file:

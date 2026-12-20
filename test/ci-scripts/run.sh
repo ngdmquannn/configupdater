@@ -21,7 +21,13 @@ cp "$root/test/ci-scripts/oras" "$t/bin/oras"
 cat >"$t/cu/configupdater" <<'EOF'
 #!/bin/sh
 echo "configupdater $*" >>"$STUB_REGISTRY/log"
-case $1 in lint) exit "${STUB_LINT_RC:-0}" ;; esac
+case $1 in
+  lint) exit "${STUB_LINT_RC:-0}" ;;
+  version)
+    # Before v0.1.1, configupdater had no version command.
+    [ -z "${STUB_NO_VERSION-}" ] || { echo 'configupdater: unknown command "version"' >&2; exit 2; }
+    echo "configupdater v0.1.1 (commit 85c737d1a2b3, 2026-12-21T10:00:00Z)" ;;
+esac
 EOF
 chmod +x "$t/cu/configupdater"
 # isolate_git keeps the developer's repository and settings out of reach.
@@ -159,6 +165,24 @@ out=$(PATH="$t/bin" sh "$root/examples/ci/render-newest.sh" "$cfg" dev "$t/gitop
 want_rc 2
 want_out "configupdater not found"
 no_log "resolve"
+
+start "render prints the configupdater version on stderr"
+push_cfg dev-1-aaaaaaa
+stdout=$(PATH="$t/bin:$t/cu" sh "$root/examples/ci/render-newest.sh" "$cfg" dev "$t/gitops" "$t/cu.yaml" 2>"$t/stderr"); rc=$?
+out=$(cat "$t/stderr")
+want_rc 0
+want_out "configupdater v0.1.1 (commit 85c737d1a2b3, 2026-12-21T10:00:00Z)"
+want_log "configupdater version"
+case $stdout in *configupdater*) out=$stdout; bad "the version line is on stdout" ;; esac
+
+start "render goes on when configupdater has no version command"
+push_cfg dev-1-aaaaaaa
+export STUB_NO_VERSION=1
+render dev "$t/gitops" "$t/cu.yaml"
+unset STUB_NO_VERSION
+want_rc 0
+want_out "TAG=dev-1-aaaaaaa"
+want_log "configupdater render"
 
 start "render stops when lint finds problems"
 push_cfg dev-1-aaaaaaa
