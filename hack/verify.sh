@@ -162,7 +162,7 @@ check_pins() {
   pin_check build/pins.Dockerfile "$buildkit" .github/workflows/ci.yml .github/workflows/release.yml
   pin_check build/pins.Dockerfile "$sbom" .goreleaser.yaml
   pin_check build/pins.Dockerfile "$promtool" .github/workflows/ci.yml
-  pin_check build/Dockerfile "$alpine" examples/ci/gitlab-ci.yml examples/ci/gitlab-render.yml
+  pin_check build/Dockerfile "$alpine" examples/ci/gitlab-ci.yml examples/ci/gitlab-render.yml .github/workflows/ci.yml
   [ "$bad_pins" = 0 ] && pass "ci.yml, release.yml, .goreleaser.yaml and examples/ci match the image pins, promtool included"
 }
 
