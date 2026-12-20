@@ -1,5 +1,5 @@
-# A CronJob that never fires during a run: it is due at midnight on
-# January 1. The e2e starts a Job from it by hand and reads the arguments
+# A CronJob that practically never fires during a run: it is due at
+# midnight on January 1. The e2e starts a Job from it by hand and reads the arguments
 # back from the log.
 apiVersion: batch/v1
 kind: CronJob

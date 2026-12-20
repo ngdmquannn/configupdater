@@ -5,7 +5,8 @@ metadata:
   namespace: __ARGOCD_NS__
   labels:
     app.kubernetes.io/managed-by: configupdater-e2e
-  # Deleting the Application deletes the Deployment it synced.
+  # Deleting the Application deletes the Deployment, Job and CronJob it
+  # synced.
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
