@@ -24,9 +24,39 @@ jobs:
           cache: false
       - run: go test ./...
 
+  # The same checks as the Security workflow, on the tagged commit: a
+  # vulnerability found since the pull request fails the release before
+  # anything is published. The images are scanned in the Release dry run
+  # in ci.yml; here goreleaser builds and pushes them in one step.
+  scan:
+    name: Security scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: Install trivy
+        run: hack/install-scanner.sh trivy "$RUNNER_TEMP/scanners"
+      - name: Trivy fs
+        env:
+          TRIVY_DISABLE_TELEMETRY: "true"
+          TRIVY_SKIP_VERSION_CHECK: "true"
+        run: >-
+          "$RUNNER_TEMP/scanners/trivy" fs --scanners vuln,secret,misconfig
+          --ignorefile .trivyignore.yaml
+          --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 .
+
   release:
     name: Build, checksum and sign
-    needs: test
+    needs: [test, scan]
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the GitHub release
