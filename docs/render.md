@@ -90,7 +90,7 @@ Keep these in mind:
 
 ## Keep a checkout up to date in CI
 
-`--check` compares instead of writing. It lists every directory whose `app-config/` differs from what `render` would write and exits with status 1 if there is one. You don't need to pass `--source` or `--digest`:
+`--check` compares instead of writing. It lists every directory whose `app-config/` differs from what `render` would write and exits with status 1 if there is one. When every directory matches, it prints nothing and exits 0. You don't need to pass `--source` or `--digest`:
 
 ```sh
 configupdater render --check --config configupdater.yaml --gitops . app-config.yaml
@@ -126,6 +126,6 @@ This repository's tests run `--check` on the example, so the committed fixture a
 | `--source REF`, `--digest SHA` | Recorded in the header of `kustomization.yaml`, as the controller records the artifact. Default `local` and empty. With `--check`, give both or neither; with neither, the values come from the header already in the checkout. |
 | `--check` | Report out of date directories instead of writing. |
 
-Each target directory gets one line: `shard-1/app-config: written`, `unchanged` or, with `--check`, `out of date`, followed by the reason when the header can't be used. A directory name with anything but printable ASCII is quoted, for example `"shard\n1/app-config": written`. The exit status is 0 when everything was written or unchanged, 1 when there were problems or `--check` found a difference, and 2 for a usage or I/O error.
+Without `--check`, each target directory gets one line: `shard-1/app-config: written` or `unchanged`. With `--check`, only a directory that differs gets a line, `out of date`, followed by the reason when the header can't be used; a checkout that matches prints nothing. A directory name with anything but printable ASCII is quoted, for example `"shard\n1/app-config": written`. The exit status is 0 when everything was written or unchanged, 1 when there were problems or `--check` found a difference, and 2 for a usage or I/O error.
 
 `render` builds each target in memory with Kustomize. Every path in a kustomization must be a file in the checkout, so remote resources, Helm charts, symlinks and paths outside the checkout are refused. While building, it replaces the existing `app-config/` with an empty Component, so the checks see the base manifest only.
