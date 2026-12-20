@@ -93,6 +93,7 @@ classes: {
 inputs: Inputs {
   class: group
   appconfig: app-config.yaml {class: file}
+  rules: alert-rules.yaml {class: file}
   cu: ConfigUpdater {class: file}
   schema: flag schema {class: file}
   gitops: GitOps checkout {class: file}
@@ -102,11 +103,13 @@ cli: cmd/configupdater {
   class: group
   lint: lint {class: command}
   render: render {class: command}
+  render_alerts: render-alerts {class: command}
 }
 
 parse: Parse {
   class: group
   appconfig: "internal/appconfig\nparse and merge" {class: pkg}
+  strictyaml: "internal/strictyaml\none plain YAML mapping" {class: pkg}
   api: "api/v1alpha1\nConfigUpdater types" {class: pkg}
   flagschema: "internal/flagschema\nimage flag schema" {class: pkg}
 }
@@ -125,7 +128,13 @@ build: Build and write {
   component: "internal/component\npatches" {class: pkg}
 }
 
+alerts: Alert rules {
+  class: group
+  alertrules: "internal/alertrules\nparse, check, scope" {class: pkg}
+}
+
 output: "<target>/app-config/" {class: deploy-file}
+alerts_output: "<alerts.path>/app-alerts/" {class: deploy-file}
 
 inputs.appconfig -> cli: lint, render {class: flow}
 inputs.cu -> cli.render {class: flow}
@@ -135,6 +144,12 @@ cli -> parse {class: flow}
 parse -> check {class: flow}
 check -> build: render only {class: flow}
 build.component -> output: write {class: flow-deploy}
+inputs.rules -> cli.render_alerts {class: flow}
+inputs.cu -> cli.render_alerts {class: flow}
+cli.render_alerts -> alerts.alertrules {class: flow}
+alerts.alertrules -> parse.strictyaml {class: flow}
+alerts.alertrules -> build.component: files {class: flow}
+build.component -> alerts_output: write {class: flow-deploy}
 
 # A separate lane: the workflows that check every change and build releases.
 ci: CI on GitHub Actions {
@@ -142,7 +157,7 @@ ci: CI on GitHub Actions {
   near: bottom-center
   grid-columns: 4
   grid-gap: 24
-  workflow: "CI, on pull request and push\nTest, Lint, Repo checks;\ncommit messages on pull requests" {class: ci}
+  workflow: "CI, on pull request and push\nTest, Lint, Repo checks, Alert rules;\ncommit messages on pull requests" {class: ci}
   security: "Security, on pull request, push and weekly\nCodeQL, Govulncheck, Gitleaks;\ndependency review on pull requests" {class: ci}
   scorecard: "Scorecard, on develop and weekly\nOpenSSF supply-chain rating" {class: ci}
   release: "Release, on a vX.Y.Z tag\ngoreleaser, SBOM, cosign" {class: ci}

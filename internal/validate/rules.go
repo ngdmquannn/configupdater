@@ -25,6 +25,7 @@ const (
 	RuleDuplicate       = "duplicate"
 	RuleRender          = "render"
 	RuleUnselected      = "unselected"
+	RuleAlertPolicy     = "alert-policy"
 )
 
 // finding is what a rule reports about one entry.

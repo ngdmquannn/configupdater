@@ -5,11 +5,12 @@
 #   hack/verify.sh               # everything
 #   hack/verify.sh prose agents  # part of what the CI workflow runs
 #
-# Checks: go, lint, secrets, yaml, actions, fixture, scripts, pins, diagrams,
-# architecture, prose, agents, private-terms.
+# Checks: go, lint, secrets, yaml, actions, fixture, promtool, scripts, pins,
+# diagrams, architecture, prose, agents, private-terms.
 #
 # A check whose tool is missing is skipped with a warning (Go, golangci-lint,
-# gitleaks, PyYAML, kubectl or kustomize, shellcheck, d2). The private-terms check reads a local, never-committed list
+# gitleaks, PyYAML, kubectl or kustomize, promtool, shellcheck, d2). CI runs
+# promtool from a pinned prom/prometheus image instead (.github/workflows/ci.yml). The private-terms check reads a local, never-committed list
 # of regular expressions from .git/info/private-terms, one per line.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -92,6 +93,30 @@ check_fixture() {
     if $build "$fixture" >/dev/null; then pass "$fixture builds"
     else bad "$fixture does not build"; fi
   done
+  # One PrometheusRule per environment the monitoring kustomization lists.
+  fixture=examples/alerts/gitops/monitoring
+  if [ "$($build "$fixture" | grep -c '^kind: PrometheusRule$')" = 2 ]; then pass "$fixture builds two PrometheusRules"
+  else bad "$fixture does not build two PrometheusRules"; fi
+}
+
+check_promtool() {
+  echo "Alert rules and promtool"
+  if ! command -v promtool >/dev/null || ! command -v go >/dev/null; then warn "promtool or go not installed"; return; fi
+  # tmp is local; the EXIT trap still sees it while this function runs.
+  local tmp env ok=1
+  tmp=$(mktemp -d)
+  # The developer's file as written, then the rules rendered for dev and prod.
+  promtool check rules --lint-fatal examples/alerts/alert-rules.yaml >/dev/null || ok=0
+  if go build -o "$tmp/configupdater" ./cmd/configupdater && cp -R examples/alerts/gitops "$tmp/gitops"; then
+    for env in dev prod; do
+      "$tmp/configupdater" render-alerts --config "examples/alerts/configupdater-$env.yaml" --gitops "$tmp/gitops" \
+        --rule-file "$tmp/rules-$env.yaml" examples/alerts/alert-rules.yaml >/dev/null &&
+        promtool check rules --lint-fatal "$tmp/rules-$env.yaml" >/dev/null || ok=0
+    done
+  else ok=0; fi
+  rm -rf "$tmp"
+  if [ "$ok" = 1 ]; then pass "promtool accepts examples/alerts/alert-rules.yaml and its rendered rules"
+  else bad "promtool rejects examples/alerts/alert-rules.yaml or its rendered rules (see hack/verify.sh check_promtool)"; fi
 }
 
 check_scripts() {
@@ -116,12 +141,13 @@ check_pins() {
   # build/pins.Dockerfile holds the BuildKit and SBOM scanner pins, which
   # Dependabot can update there. Every other copy must match it, and the
   # Alpine pin of the CLI image must match the CI examples.
-  local bad_pins=0 buildkit sbom alpine f ref
+  local bad_pins=0 buildkit sbom promtool alpine f ref
   buildkit=$(sed -nE 's/^FROM ([^ ]+) AS buildkit$/\1/p' build/pins.Dockerfile 2>/dev/null)
   sbom=$(sed -nE 's/^FROM ([^ ]+) AS sbom$/\1/p' build/pins.Dockerfile 2>/dev/null)
+  promtool=$(sed -nE 's/^FROM ([^ ]+) AS promtool$/\1/p' build/pins.Dockerfile 2>/dev/null)
   alpine=$(sed -nE 's/^FROM (alpine:[^ ]+)$/\1/p' build/Dockerfile)
-  if [ -z "$buildkit" ] || [ -z "$sbom" ] || [ -z "$alpine" ]; then
-    bad "build/pins.Dockerfile needs a buildkit and an sbom stage, build/Dockerfile an alpine FROM"; return
+  if [ -z "$buildkit" ] || [ -z "$sbom" ] || [ -z "$promtool" ] || [ -z "$alpine" ]; then
+    bad "build/pins.Dockerfile needs buildkit, sbom and promtool stages, build/Dockerfile an alpine FROM"; return
   fi
   # pin_check NAME PIN FILE...: each file names the image, always as PIN.
   pin_check() {
@@ -135,8 +161,9 @@ check_pins() {
   }
   pin_check build/pins.Dockerfile "$buildkit" .github/workflows/ci.yml .github/workflows/release.yml
   pin_check build/pins.Dockerfile "$sbom" .goreleaser.yaml
+  pin_check build/pins.Dockerfile "$promtool" .github/workflows/ci.yml
   pin_check build/Dockerfile "$alpine" examples/ci/gitlab-ci.yml examples/ci/gitlab-render.yml
-  [ "$bad_pins" = 0 ] && pass "ci.yml, release.yml, .goreleaser.yaml and examples/ci match the image pins"
+  [ "$bad_pins" = 0 ] && pass "ci.yml, release.yml, .goreleaser.yaml and examples/ci match the image pins, promtool included"
 }
 
 check_diagrams() {
@@ -231,7 +258,7 @@ check_private_terms() {
 }
 
 checks=("$@")
-[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml actions fixture scripts pins diagrams architecture prose agents private-terms)
+[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml actions fixture promtool scripts pins diagrams architecture prose agents private-terms)
 for check in "${checks[@]}"; do
   case $check in
     go) check_go ;;
@@ -240,6 +267,7 @@ for check in "${checks[@]}"; do
     yaml) check_yaml ;;
     actions) check_actions ;;
     fixture) check_fixture ;;
+    promtool) check_promtool ;;
     scripts) check_scripts ;;
     pins) check_pins ;;
     diagrams) check_diagrams ;;

@@ -21,9 +21,10 @@ type command func(args []string, stdout, stderr io.Writer) int
 
 // commands maps a subcommand name to its implementation.
 var commands = map[string]command{
-	"lint":    lint,
-	"render":  renderCommand,
-	"version": versionCommand,
+	"lint":          lint,
+	"render":        renderCommand,
+	"render-alerts": renderAlertsCommand,
+	"version":       versionCommand,
 }
 
 func main() {

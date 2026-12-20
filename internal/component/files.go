@@ -146,6 +146,15 @@ func (h Header) check() error {
 	return nil
 }
 
+// Comment returns the header lines Files writes at the top of
+// kustomization.yaml, after checking that every field fits on its line.
+func (h Header) Comment() (string, error) {
+	if err := h.check(); err != nil {
+		return "", err
+	}
+	return h.comment(), nil
+}
+
 func (h Header) comment() string {
 	return generated +
 		"# source: " + h.Source + "\n" +
