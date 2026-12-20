@@ -1,4 +1,8 @@
-package appconfig
+// Package strictyaml checks that a YAML file is one plain mapping: no
+// anchors, aliases, merge keys or explicit tags, which would let a value
+// read differently from how it looks. The AppConfig and alert rule parsers
+// share it.
+package strictyaml
 
 import (
 	"bytes"
@@ -15,19 +19,21 @@ import (
 // as !!binary or !custom are rejected so values always keep their text.
 var allowedTags = map[string]bool{"!!str": true, "!!int": true, "!!float": true, "!!bool": true, "!!null": true, "!!timestamp": true}
 
-// checkDocument requires one YAML mapping, allowing empty documents after
-// it (a trailing ---), and checks every node with checkNode.
-func checkDocument(data []byte) error {
+// CheckDocument requires one YAML mapping, allowing empty documents after
+// it (a trailing ---), and checks every node with checkNode. shape names
+// the top-level keys the error for any other root mentions, such as
+// "apiVersion, kind and workloads".
+func CheckDocument(data []byte, shape string) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
 		if errors.Is(err, io.EOF) {
 			return errors.New("file is empty")
 		}
-		return readableError(err)
+		return ReadableError(err)
 	}
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return errors.New("file must be a YAML mapping with apiVersion, kind and workloads")
+		return errors.New("file must be a YAML mapping with " + shape)
 	}
 	for {
 		var extra yaml.Node
@@ -74,9 +80,9 @@ func checkNode(n *yaml.Node) error {
 	return nil
 }
 
-// readableError turns a YAML decoding error into one line per problem,
+// ReadableError turns a YAML decoding error into one line per problem,
 // without the library prefix or internal Go type names.
-func readableError(err error) error {
+func ReadableError(err error) error {
 	var te *yaml.TypeError
 	if !errors.As(err, &te) {
 		return errors.New(strings.TrimPrefix(err.Error(), "yaml: "))

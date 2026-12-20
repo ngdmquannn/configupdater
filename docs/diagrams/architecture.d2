@@ -107,6 +107,7 @@ cli: cmd/configupdater {
 parse: Parse {
   class: group
   appconfig: "internal/appconfig\nparse and merge" {class: pkg}
+  strictyaml: "internal/strictyaml\none plain YAML mapping" {class: pkg}
   api: "api/v1alpha1\nConfigUpdater types" {class: pkg}
   flagschema: "internal/flagschema\nimage flag schema" {class: pkg}
 }

@@ -11,6 +11,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/ngdmquannn/configupdater/internal/names"
+	"github.com/ngdmquannn/configupdater/internal/strictyaml"
 )
 
 // rawConfig mirrors the file layout. Values stay YAML nodes until they are
@@ -40,7 +41,7 @@ func Parse(data []byte) (*AppConfig, error) {
 	if !utf8.Valid(data) {
 		return nil, errors.New("file is not valid UTF-8")
 	}
-	if err := checkDocument(data); err != nil {
+	if err := strictyaml.CheckDocument(data, "apiVersion, kind and workloads"); err != nil {
 		return nil, err
 	}
 
@@ -48,7 +49,7 @@ func Parse(data []byte) (*AppConfig, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	if err := dec.Decode(&raw); err != nil {
-		return nil, readableError(err)
+		return nil, strictyaml.ReadableError(err)
 	}
 	if err := raw.checkHeader(); err != nil {
 		return nil, err
