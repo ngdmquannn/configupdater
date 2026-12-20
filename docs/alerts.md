@@ -270,8 +270,8 @@ The wrap scopes a rule only while the platform team keeps these, from the propos
 3. Each `app-alerts/` directory is listed only by the monitoring kustomization of the cluster hosting that environment.
 4. Alertmanager routes, inhibitions and silences use only platform-set or reserved labels: the `labels.set` keys, `namespace`, `alertname`, and `severity`, whose values are limited to `severities`.
 5. Prometheus sets `--query.max-samples` and `--query.timeout`, which bound every rule evaluation.
-6. Label values, external labels and the external URL are at most 1 KiB, for example with `label_value_length_limit` in every scrape config. The annotation size check assumes it: with longer values an annotation can expand past 64 KiB on every evaluation.
-7. The render job runs in the GitOps repository's pipeline, where developers can't change it ([decision 0002](decisions/0002-render-in-ci.md)).
+6. The render job runs in the GitOps repository's pipeline, where developers can't change it ([decision 0002](decisions/0002-render-in-ci.md)).
+7. Label values, external labels and the external URL are at most 1 KiB, for example with `label_value_length_limit` in every scrape config. The annotation size check assumes it: with longer values an annotation can expand past 64 KiB on every evaluation.
 
 Recommended: the Argo CD AppProject that syncs the monitoring kustomization allows only `monitoring.coreos.com/PrometheusRule` in the rule namespace.
 

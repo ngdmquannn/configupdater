@@ -62,4 +62,3 @@ These came out of review and still need a decision or an edit:
 - Which `pullRequest.provider` applies when `protectedBranches` forces `PullRequest` on a ConfigUpdater that says `Direct`. Needed for v0.4.0.
 - The kind end-to-end test runs only against a local cluster. Running it in GitHub Actions needs a new action, which counts as a new dependency.
 - The merge request flavor of the CI job has no end-to-end test; that needs Gitea or GitLab in the cluster, so it fits with v0.4.0.
-- Decision 0004, decision 0005 and the proposal describe the alert CI flow differently from the jobs that shipped: promtool from a release archive instead of the image, in the render job instead of a job of its own, and a separate alerts bot. The text needs an edit before the release.
