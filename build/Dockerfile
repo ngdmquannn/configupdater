@@ -9,13 +9,15 @@
 # a security fix ships as soon as Alpine publishes the package, before a new
 # alpine image does.
 
-# Each package at an exact version, so a rebuild gets the same files and a
-# newer package can't slip in. The repository keeps only the latest version
-# of each package, so the build fails once one is replaced: look up the new
-# version and bump it here. alpine-release, and alpine-keys, which it needs,
+# Package names without versions: each build gets the newest version in the
+# Alpine 3.25 repository, which keeps only the newest one, so an exact pin
+# would fail a release build as soon as Alpine published a fix. The scans in
+# CI and on the release tag check what a build resolved, and the image lists
+# it in /usr/share/doc/configupdater/alpine-packages; the release's SBOM
+# attestation has it too. alpine-release, and alpine-keys, which it needs,
 # are there for scanners: Trivy and Grype find the packages through
 # /etc/alpine-release and /lib/apk/db.
-ARG ALPINE_PACKAGES="alpine-baselayout-data=3.8.0-r0 alpine-keys=2.6-r0 alpine-release=3.25.1-r0 busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ca-certificates-bundle=20261020-r0 musl=1.2.6-r7"
+ARG ALPINE_PACKAGES="alpine-baselayout-data alpine-keys alpine-release busybox busybox-binsh ca-certificates-bundle musl"
 
 # This stage runs on the build platform and installs the packages for the
 # target one, so the arm64 image builds on an amd64 runner without QEMU.
@@ -44,7 +46,10 @@ RUN set -eu; \
       ln -s /bin/busybox "/out/$applet"; \
     done < /out/etc/busybox-paths.d/busybox; \
     test "$(readlink /out/bin/sh)" = /bin/busybox; \
-    mkdir -p -m 1777 /out/tmp
+    mkdir -p -m 1777 /out/tmp; \
+    mkdir -p /out/usr/share/doc/configupdater; \
+    apk --root /out info -v | sort >/out/usr/share/doc/configupdater/alpine-packages; \
+    cat /out/usr/share/doc/configupdater/alpine-packages
 
 FROM scratch
 ARG ALPINE_PACKAGES
@@ -56,6 +61,8 @@ COPY LICENSE /usr/share/doc/configupdater/LICENSE
 
 # The same PATH as the alpine image; scratch sets none.
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# The package names; the versions this build resolved are in
+# /usr/share/doc/configupdater/alpine-packages.
 LABEL io.github.ngdmquannn.configupdater.alpine-packages="${ALPINE_PACKAGES}"
 
 # A numeric user, so no passwd entry is needed. The binary stays owned by
