@@ -1,11 +1,11 @@
 # ConfigUpdater
 
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) ![Status: design](https://img.shields.io/badge/status-design-orange)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) ![Status: alpha](https://img.shields.io/badge/status-alpha-orange)
 
 ConfigUpdater lets application teams change their own runtime configuration (flags, arguments, environment variables) through GitOps, and it won't deploy a flag that the image doesn't declare.
 
 > [!NOTE]
-> ConfigUpdater is in the design phase: there's a [proposal](docs/proposals/0001-configupdater.md) and examples, but no code yet. Feedback on the design is welcome in issues.
+> In v0.1.0, you run `configupdater lint` and `configupdater render` from a CI job, as [Render in CI](docs/ci.md) shows. The controller this page describes is still in development, and [the status page](docs/status.md) tracks it.
 
 <p align="center">
   <picture>
@@ -85,7 +85,7 @@ ConfigUpdater doesn't update images, so keep using your image updater alongside 
 
 ## Status
 
-The design is written and open for review. Two commands work today, built from source: [`configupdater lint`](docs/lint.md) checks `app-config.yaml` in CI, and [`configupdater render`](docs/render.md) writes the Component the controller would commit. The controller, the Helm chart and GitLab merge requests come next.
+v0.1.0 has two commands: [`configupdater lint`](docs/lint.md) checks `app-config.yaml` in CI, and [`configupdater render`](docs/render.md) writes the Component the controller would commit. Download a release archive or build from source, as [Install](docs/lint.md#install) shows. A CI job runs both commands and publishes the result as an OCI artifact or a merge request. The controller comes next, then merge requests from the controller and the Helm chart.
 
 ## Learn more
 

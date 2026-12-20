@@ -10,7 +10,7 @@ From v0.1.0, download the archive for your platform from the [releases page](htt
 go install github.com/ngdmquannn/configupdater/cmd/configupdater@latest
 ```
 
-`@latest` picks the newest release tag, or the tip of `develop` before the first release.
+`@latest` picks the newest release tag.
 
 ### Verify a release download
 

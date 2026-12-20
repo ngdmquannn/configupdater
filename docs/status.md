@@ -4,11 +4,11 @@ This page is the handoff point between work sessions. Update it in the same comm
 
 ## Current phase
 
-[v0.1.0](https://github.com/ngdmquannn/configupdater/milestone/2) is render in CI, with no controller. A CI job runs `lint` and `render`, then publishes the GitOps tree as an OCI artifact or a merge request. Argo CD syncs the result. [Decision 0002](decisions/0002-render-in-ci.md) explains the trade-offs. The work is on `develop`; `main` still holds only the initial commit.
+[v0.1.0](https://github.com/ngdmquannn/configupdater/milestone/2) is render in CI, with no controller. A CI job runs `lint` and `render`, then publishes the GitOps tree as an OCI artifact or a merge request. Argo CD syncs the result. [Decision 0002](decisions/0002-render-in-ci.md) explains the trade-offs. The work is on `main`, ready to tag as v0.1.0.
 
 ## Done for v0.1.0
 
-These have merged into `develop`:
+These have merged into `main`:
 
 - **Lint**: `configupdater lint` checks an `app-config.yaml` in the application pipeline ([lint.md](lint.md)).
 - **Render**: `configupdater render` writes the `app-config/` Component into a GitOps checkout ([render.md](render.md)).
@@ -23,12 +23,11 @@ These have merged into `develop`:
 
 ## Next
 
-1. Get [#1](https://github.com/ngdmquannn/configupdater/pull/1), which merges `develop` into `main`, approved by the maintainer, then close [#16](https://github.com/ngdmquannn/configupdater/issues/16).
-2. Release v0.1.0 when the maintainer asks: merge `main` into `release`, tag `v0.1.0`, and check the signed checksums.
-3. Ship [v0.1.x](https://github.com/ngdmquannn/configupdater/milestone/3) patches to `render`:
+1. Release v0.1.0: merge `main` into `release`, tag `v0.1.0`, and check the signed checksums.
+2. Ship [v0.1.x](https://github.com/ngdmquannn/configupdater/milestone/3) patches to `render`:
    - [#9](https://github.com/ngdmquannn/configupdater/issues/9): Jobs and CronJobs, `configKey` and a typed flag schema, each needing a decision record
    - [#5](https://github.com/ngdmquannn/configupdater/issues/5): a schema check on rendered manifests
-4. Build the controller in [v0.2.0](https://github.com/ngdmquannn/configupdater/milestone/1): the registry client, `Direct` write-back, the container image, `install.yaml` and install docs. It replaces the CI scripts.
+3. Build the controller in [v0.2.0](https://github.com/ngdmquannn/configupdater/milestone/1): the registry client, `Direct` write-back, the container image, `install.yaml` and install docs. It replaces the CI scripts.
 
 After that, [v0.3.0](https://github.com/ngdmquannn/configupdater/milestone/4) adds merge requests from the controller, the Helm chart and integration docs. [Later](https://github.com/ngdmquannn/configupdater/milestone/5) holds what bigger adopters need: configuration files mounted into the pod ([#3](https://github.com/ngdmquannn/configupdater/issues/3)) and structural changes such as a new shard ([#4](https://github.com/ngdmquannn/configupdater/issues/4)).
 
