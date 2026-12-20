@@ -1,0 +1,31 @@
+# A rule file as a developer writes it: the standard Prometheus layout,
+# shared by every environment.
+groups:
+  - name: api-recording
+    interval: 1m
+    rules:
+      - record: api:request_latency_p95_ms
+        expr: max by (namespace, job, route) (http_request_duration_ms{job="api", quantile="0.95"})
+  - name: api-alerts
+    interval: 1m
+    rules:
+      - alert: ApiErrorRateHigh
+        expr: sum by (namespace, job) (rate(http_requests_total{job="api", code=~"5.."}[5m])) > 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: API returns too many 5xx
+          description: "{{ $value | humanize }} errors per second in {{ $labels.namespace }}"
+      - alert: ApiSlowerThanBaseline
+        # dev and qc get no real traffic, so latency there is noise.
+        expr: |
+          api:request_latency_p95_ms / api:request_latency_p95_ms:median7d > 2
+            and on (namespace, job, route)
+          sum by (namespace, job, route) (increase(http_requests_total{job="api"}[10m])) >= 60
+        for: 10m
+        labels:
+          severity: warning
+          configupdater_skip_envs: dev,qc
+        annotations:
+          summary: p95 latency is twice the 7-day baseline

@@ -126,6 +126,11 @@ build: Build and write {
   component: "internal/component\npatches" {class: pkg}
 }
 
+alerts: Alert rules {
+  class: group
+  alertrules: "internal/alertrules\nparse, check, scope" {class: pkg}
+}
+
 output: "<target>/app-config/" {class: deploy-file}
 
 inputs.appconfig -> cli: lint, render {class: flow}
@@ -136,6 +141,7 @@ cli -> parse {class: flow}
 parse -> check {class: flow}
 check -> build: render only {class: flow}
 build.component -> output: write {class: flow-deploy}
+alerts.alertrules -> parse.strictyaml {class: flow}
 
 # A separate lane: the workflows that check every change and build releases.
 ci: CI on GitHub Actions {
