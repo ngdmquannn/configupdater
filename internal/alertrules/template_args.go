@@ -6,7 +6,13 @@ import (
 	"regexp"
 	"strings"
 	"text/template/parse"
+	"unicode/utf8"
 )
+
+// numberRE is the only form of number constant allowed: exponents, hex,
+// octal, binary, characters and complex numbers print far longer than
+// they're written, or not at all as they look.
+var numberRE = regexp.MustCompile(`^-?[0-9]{1,12}(\.[0-9]{1,3})?$`)
 
 func stringArg(args []parse.Node, i int) (string, bool) {
 	if i >= len(args) {
@@ -144,11 +150,20 @@ func checkCommand(c *parse.CommandNode) (string, error) {
 func checkArg(a parse.Node) error {
 	switch a := a.(type) {
 	case *parse.StringNode:
+		// Halves of a character pass characters() but print as one.
+		if !utf8.ValidString(a.Text) {
+			return errors.New("a string in the template is not valid UTF-8")
+		}
 		if msg := characters("a string in the template", a.Text, true); msg != "" {
 			return errors.New(msg)
 		}
 		return nil
-	case *parse.FieldNode, *parse.VariableNode, *parse.DotNode, *parse.NumberNode, *parse.BoolNode, *parse.IdentifierNode:
+	case *parse.NumberNode:
+		if !numberRE.MatchString(a.Text) {
+			return fmt.Errorf("number %s must be a plain decimal such as 0.95, with at most 12 digits before the point and 3 after", a.Text)
+		}
+		return nil
+	case *parse.FieldNode, *parse.VariableNode, *parse.DotNode, *parse.BoolNode, *parse.IdentifierNode:
 		return nil
 	case *parse.PipeNode:
 		return errors.New("parenthesized pipelines are not allowed as arguments")

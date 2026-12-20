@@ -19,7 +19,8 @@ func (g *gen) pick(xs ...string) string { return xs[g.r.IntN(len(xs))] }
 
 func (g *gen) operand() string {
 	return g.pick("$value", ".Value", "$labels.l3", ".Labels.l7", "$externalLabels.e1", "$externalURL", ".ExternalURL",
-		"$labels", ".Labels", "$", ".", ".", `"x<\"é"`, "1.5", "1e308", "true", `"5m"`, `"host:9090"`)
+		"$labels", ".Labels", "$", ".", ".", `"x<\"é"`, "1.5", "1e308", "true", `"5m"`, `"host:9090"`,
+		"1e308+1e308i", "0x1F", "0o17", "1234567890123456", "123456789012.125", "-7", `"\xe2\x80"`, `"\xae"`)
 }
 
 func (g *gen) format() string {

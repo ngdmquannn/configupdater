@@ -15,11 +15,12 @@ const templateDefs = "{{$labels := .Labels}}{{$externalLabels := .ExternalLabels
 // templateFuncs are the functions an annotation may call: Prometheus's
 // template functions without query and tmpl and the ones that only serve
 // their results (args, first, label, value, strvalue, sortByLabel), and
-// Go's builtins without call, print and println. The parser only checks
+// Go's builtins without call, print, println and slice, which can split a
+// character. The parser only checks
 // that a name is present.
 var templateFuncs = funcSet(`humanize humanize1024 humanizeDuration humanizePercentage humanizeTimestamp
 	toTime title toUpper toLower match reReplaceAll safeHtml pathPrefix externalURL graphLink tableLink
-	parseDuration stripPort stripDomain now and or not len index slice printf eq ne lt le gt ge html js urlquery`)
+	parseDuration stripPort stripDomain now and or not len index printf eq ne lt le gt ge html js urlquery`)
 
 // scalarFuncs return a string, a number or a bool, never a value that
 // holds the dot. Only they may appear in the pipeline of an if or a with,
@@ -71,8 +72,8 @@ func checkTemplate(text string) error {
 	if err := w.nodes(trees["annotation"].Root.Nodes[defNodes:], dataDot); err != nil {
 		return err
 	}
-	if w.total > maxExpansion {
-		return fmt.Errorf("can expand to more than %d KiB with %d KiB label values; print fewer labels or escape less", maxExpansion>>10, labelBytes>>10)
+	if w.total > maxEstimate {
+		return fmt.Errorf("can expand to more than %d KiB with %d KiB label values; print fewer labels or escape less", maxEstimate>>10, labelBytes>>10)
 	}
 	return nil
 }

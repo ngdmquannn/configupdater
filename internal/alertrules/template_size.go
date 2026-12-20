@@ -7,22 +7,24 @@ import (
 )
 
 // The size estimate assumes label values, external labels and the
-// external URL of at most labelBytes, and bounds the expanded annotation
-// by maxExpansion. Prometheus doesn't limit label values by default, so
-// the bound is a multiple of the data, not an absolute size.
+// external URL of at most labelBytes, and rejects an annotation estimated
+// past maxEstimate. That leaves a margin below the 64 KiB the
+// documentation promises, which the tests hold real output to.
+// Prometheus doesn't limit label values by default, so the bound is a
+// multiple of the data, not an absolute size.
 const (
-	labelBytes   = 1 << 10
-	valueBytes   = 340 // a sample value; %f prints 1e308 with 309 digits
-	scalarBytes  = 64  // humanize and the other functions with short output
-	maxExpansion = 64 << 10
+	labelBytes  = 1 << 10
+	valueBytes  = 340 // a sample value; %f prints 1e308 with 309 digits
+	scalarBytes = 64  // humanize and the other functions with short output
+	maxEstimate = 48 << 10
 )
 
 // dataDot is the dot at the top of the template: the whole alert data.
 const dataDot = -1
 
-// capped keeps estimates from overflowing; anything past maxExpansion
+// capped keeps estimates from overflowing; anything past maxEstimate
 // fails anyway.
-func capped(n int64) int64 { return min(n, maxExpansion+1) }
+func capped(n int64) int64 { return min(n, maxEstimate+1) }
 
 // commandSize returns the most a command can print. piped is the size of
 // the value the previous command passes, when hasPiped.
@@ -63,7 +65,9 @@ func valueSize(n parse.Node, dot int64) (size int64, whole bool, err error) {
 	case *parse.StringNode:
 		return int64(len(n.Text)), false, nil
 	case *parse.NumberNode:
-		return int64(len(n.Text)) + 24, false, nil
+		// checkArg allows at most 16 characters; %.9f adds 10 and a
+		// mismatched verb such as %!q(float64=...) about 16.
+		return int64(len(n.Text)) + 32, false, nil
 	case *parse.BoolNode:
 		return 5, false, nil
 	case *parse.DotNode:
@@ -134,7 +138,7 @@ func funcSize(name string, args []parse.Node, sizes []int64) int64 {
 		format, _ := stringArg(args, 1)
 		return int64(len(format)) + maxFormatPadding + formatFactor(format)*(sum-int64(len(format))) + 32*int64(len(sizes)+strings.Count(format, "%"))
 	}
-	return sum // safeHtml, stripPort, stripDomain, slice
+	return sum // safeHtml, stripPort, stripDomain
 }
 
 // formatFactor is how many times longer than an argument one verb of f
