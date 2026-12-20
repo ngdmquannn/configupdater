@@ -5,7 +5,7 @@
 ConfigUpdater lets application teams change their own runtime configuration (flags, arguments, environment variables) through GitOps, and it won't deploy a flag that the image doesn't declare.
 
 > [!NOTE]
-> v0.1.0 runs `configupdater lint` and `configupdater render` from a CI job, as [Render in CI](docs/ci.md) shows. The controller this page describes is still in development, and [the status page](docs/status.md) tracks it.
+> In v0.1.0, you run `configupdater lint` and `configupdater render` from a CI job, as [Render in CI](docs/ci.md) shows. The controller this page describes is still in development, and [the status page](docs/status.md) tracks it.
 
 <p align="center">
   <picture>
@@ -85,7 +85,7 @@ ConfigUpdater doesn't update images, so keep using your image updater alongside 
 
 ## Status
 
-v0.1.0 has two commands: [`configupdater lint`](docs/lint.md) checks `app-config.yaml` in CI, and [`configupdater render`](docs/render.md) writes the Component the controller would commit. Download a release archive or build from source, as [Install](docs/lint.md#install) shows. A [CI job](docs/ci.md) runs both commands and publishes the result as an OCI artifact or a merge request. The controller comes next, then merge requests from the controller and the Helm chart.
+v0.1.0 has two commands: [`configupdater lint`](docs/lint.md) checks `app-config.yaml` in CI, and [`configupdater render`](docs/render.md) writes the Component the controller would commit. Download a release archive or build from source, as [Install](docs/lint.md#install) shows. A CI job runs both commands and publishes the result as an OCI artifact or a merge request. The controller comes next, then merge requests from the controller and the Helm chart.
 
 ## Learn more
 
