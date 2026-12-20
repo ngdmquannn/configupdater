@@ -1,6 +1,9 @@
 # Builds the configupdater command for a v* tag. See .github/workflows/release.yml.
 version: 2
 
+# Fixed, so archive names don't depend on the checkout's directory name.
+project_name: configupdater
+
 builds:
   - id: configupdater
     main: ./cmd/configupdater

@@ -23,7 +23,7 @@ These have merged into `main`:
 
 ## Next
 
-1. Release v0.1.0 and check the signed checksums. The Release run for the `v0.1.0` tag failed before it published anything: the syft download left an archive in the checkout. The fix is on `develop`, with a CI job that rehearses the release on every pull request. A tag runs the workflow from its own commit, so the fix has to reach `main` and `release` first, then a new tag: move `v0.1.0` or tag `v0.1.1`.
+1. Release v0.1.0 and check the signed checksums. The Release run for the `v0.1.0` tag failed before it published anything: the syft download left an archive in the checkout. The fix is on `develop`, with a CI job that rehearses the release on every pull request. A tag runs the workflow from its own commit, so the fix has to reach `main` and `release` first, then `v0.1.0` is tagged again on the new release commit.
 2. Ship [v0.1.x](https://github.com/ngdmquannn/configupdater/milestone/3) patches to `render`:
    - [#9](https://github.com/ngdmquannn/configupdater/issues/9): Jobs and CronJobs, `configKey` and a typed flag schema, each needing a decision record
    - [#5](https://github.com/ngdmquannn/configupdater/issues/5): a schema check on rendered manifests
