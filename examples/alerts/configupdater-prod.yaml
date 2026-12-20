@@ -1,0 +1,50 @@
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: ConfigUpdater
+metadata:
+  name: api-prod
+  namespace: configupdater-system
+spec:
+  source:
+    repository: registry.example.com/api/api-config
+    tagPattern: '^prod-(?P<seq>[0-9]+)-(?P<rev>[0-9a-f]{8})$'
+  environment: prod
+  writeBack:
+    repository: https://git.example.com/api/api-gitops.git
+    branch: main
+    mode: PullRequest
+    pullRequest:
+      provider: GitLab
+    credentials:
+      secretRef:
+        name: api-gitops-write
+  # render writes app-config/ here; this example only shows the alerts.
+  targets:
+    - path: prod
+      workloads:
+        - {kind: Deployment, name: api, container: api}
+  alerts:
+    # render-alerts writes prod/app-alerts/.
+    path: prod
+    # Every rule keeps only results whose namespace label is api-prod.
+    namespace: api-prod
+    # The names configupdater_skip_envs may list.
+    environments: [dev, qc, staging, prod]
+    severities: [critical, warning]
+    recordPrefix: "api:"
+    # The Prometheus rule selector picks PrometheusRules in monitoring with
+    # this label.
+    rule:
+      name: api-alerts-prod
+      namespace: monitoring
+      labels:
+        release: kube-prometheus-stack
+    labels:
+      set:
+        cluster:
+          value: cluster-b
+          reason: routing and access control key on cluster, namespace and team
+        team:
+          value: api
+          reason: without it the alert gets the platform default and pages the wrong team
+      allow: [component]
+      deny: [env]

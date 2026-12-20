@@ -92,6 +92,10 @@ check_fixture() {
     if $build "$fixture" >/dev/null; then pass "$fixture builds"
     else bad "$fixture does not build"; fi
   done
+  # One PrometheusRule per environment the monitoring kustomization lists.
+  fixture=examples/alerts/gitops/monitoring
+  if [ "$($build "$fixture" | grep -c '^kind: PrometheusRule$')" = 2 ]; then pass "$fixture builds two PrometheusRules"
+  else bad "$fixture does not build two PrometheusRules"; fi
 }
 
 check_scripts() {

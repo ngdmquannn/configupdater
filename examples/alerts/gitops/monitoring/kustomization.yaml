@@ -1,0 +1,7 @@
+# The monitoring Application of a cluster that hosts dev and prod lists the
+# app-alerts directory of each environment it hosts.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../dev/app-alerts
+  - ../prod/app-alerts
