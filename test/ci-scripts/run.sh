@@ -409,5 +409,130 @@ publish "$g" 2 "$(headrev)"
 want_rc 1
 want_out "exists and holds another tree"
 
+# propose-mr.sh
+
+dig=sha256:$(printf '%064d' 7)
+# mr_checkout is checkout with an origin that logs push options, as GitLab
+# reads them, to $STUB_REGISTRY/log.
+mr_checkout() {
+  checkout
+  git -C "$g.origin" config receive.advertisePushOptions true
+  cat >"$g.origin/hooks/pre-receive" <<'EOF'
+#!/bin/sh
+cat >/dev/null
+i=0
+while [ "$i" -lt "${GIT_PUSH_OPTION_COUNT:-0}" ]; do
+  eval "o=\$GIT_PUSH_OPTION_$i"
+  printf 'push-option %s\n' "$o" >>"$STUB_REGISTRY/log"
+  i=$((i + 1))
+done
+EOF
+  chmod +x "$g.origin/hooks/pre-receive"
+}
+# propose KIND NAME TAG runs propose-mr.sh on $g against branch dev.
+propose() {
+  src=$cfg; [ "$1" = config ] || src=$alr
+  out=$(PATH="$t/bin" PUBLISH_BRANCH=dev sh "$root/examples/ci/propose-mr.sh" "$1" "$g" "$2" "$src" "$3" "$dig" 2>&1)
+  rc=$?
+}
+# rendered_alerts VALUE writes what render-alerts would, uncommitted.
+rendered_alerts() {
+  mkdir -p "$g/dev/app-alerts"
+  echo 'resources: [prometheusrule.yaml]' >"$g/dev/app-alerts/kustomization.yaml"
+  echo "- alert: ApiErrorRateHigh # $1" >"$g/dev/app-alerts/prometheusrule.yaml"
+}
+proposed() { git -C "$g.origin" log -1 --format=%s "refs/heads/$1" 2>/dev/null; }
+# shellcheck disable=SC2016
+proposed_files() { git -C "$g.origin" diff --name-only dev "refs/heads/$1" 2>/dev/null | sed -n 'H;${x;s/\n/ /g;s/^ //;p;}'; }
+
+start "propose config opens a merge request from configupdater/<name>"
+mr_checkout; rendered v1
+echo 'notes: x' >"$g/dev/app-config/notes.yaml"
+echo 'kind: Edited' >"$g/base/deployment.yaml"
+propose config shop-api-prod release-7-abcdef0
+want_rc 0
+[ "$(proposed configupdater/shop-api-prod)" = "config(shop-api-prod): release-7-abcdef0" ] || bad "proposed: $(proposed configupdater/shop-api-prod)"
+f=$(proposed_files configupdater/shop-api-prod)
+[ "$f" = "dev/app-config/app.patch.yaml dev/app-config/kustomization.yaml" ] || bad "proposed files: $f"
+want_log "push-option merge_request.create"
+want_log "push-option merge_request.target=dev"
+want_log "push-option merge_request.title=config(shop-api-prod): release-7-abcdef0"
+want_log "push-option merge_request.description=AppConfig: \`$cfg:release-7-abcdef0\`\\nDigest: \`$dig\`\\nGitOps commit: $(git -C "$g" rev-parse HEAD)\\n\\nChanged directories:\\n\\n- \`dev/app-config\`"
+want_log "push-option merge_request.remove_source_branch"
+no_log "push-option merge_request.merge_when_pipeline_succeeds"
+
+start "propose alerts proposes app-alerts only, with generated text"
+mr_checkout; rendered v1; rendered_alerts a1
+propose alerts shop-api-prod release-7-abcdef0
+want_rc 0
+[ "$(proposed configupdater-alerts/shop-api-prod)" = "alerts(shop-api-prod): release-7-abcdef0" ] || bad "proposed: $(proposed configupdater-alerts/shop-api-prod)"
+f=$(proposed_files configupdater-alerts/shop-api-prod)
+[ "$f" = "dev/app-alerts/kustomization.yaml dev/app-alerts/prometheusrule.yaml" ] || bad "proposed files: $f"
+want_log "push-option merge_request.title=alerts(shop-api-prod): release-7-abcdef0"
+want_log "push-option merge_request.description=Alert rules: \`$alr:release-7-abcdef0\`"
+case $(cat "$STUB_REGISTRY/log") in *ApiErrorRateHigh*) bad "the merge request text holds a rule name" ;; esac
+
+start "propose alerts with only app-config changes proposes nothing"
+mr_checkout; rendered v1
+propose alerts shop-api-prod release-7-abcdef0
+want_rc 0
+want_out "nothing proposed"
+no_log "push-option"
+[ -z "$(proposed configupdater-alerts/shop-api-prod)" ] || bad "a branch was pushed"
+
+start "propose alerts refuses a file that isn't a regular file"
+mr_checkout; rendered_alerts a1
+rm "$g/dev/app-alerts/prometheusrule.yaml" && ln -s ../../base/deployment.yaml "$g/dev/app-alerts/prometheusrule.yaml"
+propose alerts shop-api-prod release-7-abcdef0
+want_rc 1
+want_out "dev/app-alerts/prometheusrule.yaml"
+[ -z "$(proposed configupdater-alerts/shop-api-prod)" ] || bad "a branch was pushed"
+
+start "a retried propose job for an older commit proposes nothing"
+mr_checkout; old=$(git -C "$g" rev-parse HEAD)
+echo 'kind: Service' >"$g/base/service.yaml"; commit "$g" service; git -C "$g" push -q origin HEAD:refs/heads/dev
+git -C "$g" checkout -q -f "$old" && rendered_alerts a1
+propose alerts shop-api-prod release-7-abcdef0
+want_rc 0
+want_out "nothing proposed"
+no_log "push-option"
+
+start "propose never replaces a newer tag, and replaces an older one"
+mr_checkout; rendered_alerts a9
+propose alerts shop-api-prod release-9-abcdef0
+rendered_alerts a8
+: >"$STUB_REGISTRY/log"
+propose alerts shop-api-prod release-8-abcdef0
+want_rc 0
+want_out "newer tag already proposed"
+no_log "push-option"
+rendered_alerts a10
+propose alerts shop-api-prod release-10-abcdef0
+want_rc 0
+[ "$(proposed configupdater-alerts/shop-api-prod)" = "alerts(shop-api-prod): release-10-abcdef0" ] || bad "proposed: $(proposed configupdater-alerts/shop-api-prod)"
+
+start "propose pushes nothing when the branch holds this tree"
+mr_checkout; rendered_alerts a1
+propose alerts shop-api-prod release-7-abcdef0
+: >"$STUB_REGISTRY/log"
+propose alerts shop-api-prod release-8-abcdef0
+want_rc 0
+want_out "already holds this tree; nothing pushed"
+no_log "push-option"
+
+start "propose rejects bad arguments"
+mr_checkout; rendered_alerts a1
+propose alert shop-api-prod release-7-abcdef0
+want_rc 2
+want_out "KIND must be config or alerts"
+propose alerts Shop_Api release-7-abcdef0
+want_rc 2
+propose alerts shop-api-prod release-7
+want_rc 2
+propose alerts shop-api-prod "release-7-abcdef0
+x"
+want_rc 2
+no_log "push-option"
+
 [ "$failed" = 0 ] && echo "ok: $n script tests"
 exit "$failed"
