@@ -168,3 +168,14 @@ func TestRenderIgnoresAlerts(t *testing.T) {
 		t.Fatalf("render with spec.alerts changed app-config (exit %d):\n%s%s", code, stdout, stderr)
 	}
 }
+
+func TestRenderAlertsNoRules(t *testing.T) {
+	rules := filepath.Join(t.TempDir(), "api.yaml")
+	if err := os.WriteFile(rules, []byte("groups: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, _ := renderAlerts(t, alertsConfig, copyTree(t, alertsGitops), rules)
+	if code != exitViolations || !strings.Contains(stdout, "api.yaml: file has no rules") {
+		t.Fatalf("exit %d, stdout %q", code, stdout)
+	}
+}

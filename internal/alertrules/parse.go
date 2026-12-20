@@ -67,8 +67,12 @@ func Parse(data []byte) (*File, error) {
 	if len(raw.Groups) > MaxGroups {
 		return nil, fmt.Errorf("%d groups; the limit is %d", len(raw.Groups), MaxGroups)
 	}
-	if n := countRules(raw.Groups); n > MaxRules {
+	switch n := countRules(raw.Groups); {
+	case n > MaxRules:
 		return nil, fmt.Errorf("%d rules; the limit is %d", n, MaxRules)
+	case n == 0:
+		// Rendered, it would delete every alert of the environment.
+		return nil, errors.New("file has no rules")
 	}
 	f := &File{Groups: make([]Group, 0, len(raw.Groups))}
 	for i, rg := range raw.Groups {
@@ -105,8 +109,8 @@ func (rr rawRule) convert(line int) (Rule, error) {
 		return Rule{}, errors.New("expr is required")
 	case len(rr.Expr) > maxExpr:
 		return Rule{}, fmt.Errorf("expr is larger than %d KiB", maxExpr>>10)
-	case len(rr.Labels) > MaxLabels:
-		return Rule{}, fmt.Errorf("%d labels; the limit is %d", len(rr.Labels), MaxLabels)
+	case labelCount(rr.Labels) > MaxLabels:
+		return Rule{}, fmt.Errorf("%d labels; the limit is %d", labelCount(rr.Labels), MaxLabels)
 	case len(rr.Annotations) > MaxAnnotations:
 		return Rule{}, fmt.Errorf("%d annotations; the limit is %d", len(rr.Annotations), MaxAnnotations)
 	}
@@ -137,6 +141,15 @@ func (rr rawRule) convert(line int) (Rule, error) {
 		}
 	}
 	return r, nil
+}
+
+// labelCount counts labels without SkipEnvsLabel, which never reaches
+// the output.
+func labelCount(labels map[string]string) int {
+	if _, ok := labels[SkipEnvsLabel]; ok {
+		return len(labels) - 1
+	}
+	return len(labels)
 }
 
 // lines returns the line of every group and of every rule in each group,

@@ -125,3 +125,23 @@ func TestParseAllowsRecordWithSkipEnvs(t *testing.T) {
 		t.Errorf("rule = %+v", r)
 	}
 }
+
+// A file with no rules would delete every alert of the environment.
+func TestParseRejectsNoRules(t *testing.T) {
+	for _, doc := range []string{"groups: []\n", "groups:\n  - {name: g, interval: 1m, rules: []}\n", "groups:\n  - {name: g, interval: 1m}\n"} {
+		if _, err := Parse([]byte(doc)); err == nil || err.Error() != "file has no rules" {
+			t.Errorf("Parse(%q) = %v, want file has no rules", doc, err)
+		}
+	}
+}
+
+// configupdater_skip_envs doesn't count towards the label limit.
+func TestParseLabelLimitWithoutSkipEnvs(t *testing.T) {
+	labels := ""
+	for i := 0; i < MaxLabels; i++ {
+		labels += fmt.Sprintf("l%d: x, ", i)
+	}
+	if _, err := Parse([]byte(rules(1, "      - {alert: A, expr: up, labels: {"+labels+"configupdater_skip_envs: dev}}\n"))); err != nil {
+		t.Errorf("Parse = %v, want %d labels plus the skip label accepted", err, MaxLabels)
+	}
+}
