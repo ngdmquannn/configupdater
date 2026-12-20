@@ -24,9 +24,79 @@ jobs:
           cache: false
       - run: go test ./...
 
+  # The same checks as the Security workflow, on the tagged commit, and the
+  # image built from it: a vulnerability found since the pull request fails
+  # the release before anything is published.
+  scan:
+    name: Security scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: Install trivy and grype
+        run: |
+          hack/install-scanner.sh trivy "$RUNNER_TEMP/scanners"
+          hack/install-scanner.sh grype "$RUNNER_TEMP/scanners"
+      - name: Trivy fs
+        env:
+          TRIVY_DISABLE_TELEMETRY: "true"
+          TRIVY_SKIP_VERSION_CHECK: "true"
+        run: >-
+          "$RUNNER_TEMP/scanners/trivy" fs --scanners vuln,secret,misconfig
+          --ignorefile .trivyignore.yaml
+          --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 .
+      # goreleaser builds and pushes the image in one step, so build it here
+      # first, from the same Dockerfile, and load it into the local Docker
+      # only. The Alpine packages resolve at build time: the release job
+      # gets the same ones, or newer ones Alpine published in between.
+      - name: Build the image for both platforms
+        run: |
+          ctx=$RUNNER_TEMP/image-context
+          mkdir -p "$ctx/linux/amd64" "$ctx/linux/arm64"
+          cp build/Dockerfile LICENSE "$ctx/"
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags='-s -w' \
+              -o "$ctx/linux/$arch/configupdater" ./cmd/configupdater
+            docker buildx build "$ctx" --platform "linux/$arch" --load --tag "configupdater-scan:$arch"
+            # The packages it resolved, read without running the image.
+            id=$(docker create "configupdater-scan:$arch")
+            docker cp "$id:/usr/share/doc/configupdater/alpine-packages" - | tar -xOf -
+            docker rm "$id" >/dev/null
+          done
+      - name: Trivy image
+        env:
+          TRIVY_DISABLE_TELEMETRY: "true"
+          TRIVY_SKIP_VERSION_CHECK: "true"
+        run: |
+          status=0
+          for arch in amd64 arm64; do
+            "$RUNNER_TEMP/scanners/trivy" image --image-src docker \
+              --scanners vuln,secret --image-config-scanners misconfig,secret \
+              --ignorefile .trivyignore.yaml \
+              --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "configupdater-scan:$arch" || status=1
+          done
+          exit "$status"
+      # .grype.yaml sets the same policy.
+      - name: Grype
+        run: |
+          status=0
+          for arch in amd64 arm64; do
+            "$RUNNER_TEMP/scanners/grype" "docker:configupdater-scan:$arch" || status=1
+          done
+          exit "$status"
+
   release:
     name: Build, checksum and sign
-    needs: test
+    needs: [test, scan]
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the GitHub release

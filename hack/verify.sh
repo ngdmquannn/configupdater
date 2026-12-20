@@ -5,8 +5,8 @@
 #   hack/verify.sh               # everything
 #   hack/verify.sh prose agents  # part of what the CI workflow runs
 #
-# Checks: go, lint, secrets, yaml, actions, fixture, promtool, scripts, pins,
-# diagrams, architecture, prose, agents, private-terms.
+# Checks: go, lint, secrets, yaml, actions, exceptions, fixture, promtool,
+# scripts, pins, diagrams, architecture, prose, agents, private-terms.
 #
 # A check whose tool is missing is skipped with a warning (Go, golangci-lint,
 # gitleaks, PyYAML, kubectl or kustomize, promtool, shellcheck, d2). CI runs
@@ -82,6 +82,21 @@ check_actions() {
   else bad "test/check-actions/run.sh failed"; fi
 }
 
+check_exceptions() {
+  echo "Scanner exceptions"
+  # Every Trivy and Grype exception has a reason and an expiry that hasn't
+  # passed, and every Opengrep suppression names its rule and a reason.
+  if ! python3 -I -c 'import yaml' 2>/dev/null; then
+    if [ -n "${CI-}" ]; then bad "PyYAML not installed (required in CI)"
+    else warn "PyYAML not installed"; fi
+    return
+  fi
+  if python3 -I hack/check-exceptions.py .; then pass "every exception has a reason and a live expiry"
+  else bad "an exception is expired or malformed (hack/check-exceptions.py)"; fi
+  if test/check-exceptions/run.sh; then pass "hack/check-exceptions.py passes test/check-exceptions"
+  else bad "test/check-exceptions/run.sh failed"; fi
+}
+
 check_fixture() {
   echo "Kustomize fixture"
   local fixture build=""
@@ -121,7 +136,7 @@ check_promtool() {
 
 check_scripts() {
   echo "Shell scripts"
-  local scripts=(examples/ci/*.sh hack/e2e/kind.sh hack/install-syft.sh test/ci-scripts/run.sh test/ci-scripts/oras test/check-actions/run.sh test/install-syft/run.sh)
+  local scripts=(examples/ci/*.sh hack/e2e/kind.sh hack/install-syft.sh hack/install-scanner.sh test/ci-scripts/run.sh test/ci-scripts/oras test/check-actions/run.sh test/check-exceptions/run.sh test/install-syft/run.sh test/install-scanner/run.sh)
   # CI must run shellcheck; only a local run may skip it.
   if ! command -v shellcheck >/dev/null; then
     if [ -n "${CI-}" ]; then bad "shellcheck not installed (required in CI)"
@@ -134,20 +149,24 @@ check_scripts() {
   # hack/install-syft.sh against a stub curl; no network.
   if test/install-syft/run.sh; then pass "hack/install-syft.sh passes test/install-syft"
   else bad "test/install-syft/run.sh failed"; fi
+  # hack/install-scanner.sh against a stub curl; no network.
+  if test/install-scanner/run.sh; then pass "hack/install-scanner.sh passes test/install-scanner"
+  else bad "test/install-scanner/run.sh failed"; fi
 }
 
 check_pins() {
   echo "Image pins"
   # build/pins.Dockerfile holds the BuildKit and SBOM scanner pins, which
   # Dependabot can update there. Every other copy must match it, and the
-  # Alpine pin of the CLI image must match the CI examples.
+  # Alpine pin of the CLI image's rootfs stage must match the CI examples.
   local bad_pins=0 buildkit sbom promtool alpine f ref
   buildkit=$(sed -nE 's/^FROM ([^ ]+) AS buildkit$/\1/p' build/pins.Dockerfile 2>/dev/null)
   sbom=$(sed -nE 's/^FROM ([^ ]+) AS sbom$/\1/p' build/pins.Dockerfile 2>/dev/null)
   promtool=$(sed -nE 's/^FROM ([^ ]+) AS promtool$/\1/p' build/pins.Dockerfile 2>/dev/null)
-  alpine=$(sed -nE 's/^FROM (alpine:[^ ]+)$/\1/p' build/Dockerfile)
+  # The image's root filesystem stage: FROM --platform=$BUILDPLATFORM alpine:... AS rootfs
+  alpine=$(sed -nE 's/^FROM (--platform=[^ ]+ )?(alpine:[^ ]+) AS rootfs$/\2/p' build/Dockerfile)
   if [ -z "$buildkit" ] || [ -z "$sbom" ] || [ -z "$promtool" ] || [ -z "$alpine" ]; then
-    bad "build/pins.Dockerfile needs buildkit, sbom and promtool stages, build/Dockerfile an alpine FROM"; return
+    bad "build/pins.Dockerfile needs buildkit, sbom and promtool stages, build/Dockerfile an alpine rootfs stage"; return
   fi
   # pin_check NAME PIN FILE...: each file names the image, always as PIN.
   pin_check() {
@@ -258,7 +277,7 @@ check_private_terms() {
 }
 
 checks=("$@")
-[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml actions fixture promtool scripts pins diagrams architecture prose agents private-terms)
+[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml actions exceptions fixture promtool scripts pins diagrams architecture prose agents private-terms)
 for check in "${checks[@]}"; do
   case $check in
     go) check_go ;;
@@ -266,6 +285,7 @@ for check in "${checks[@]}"; do
     secrets) check_secrets ;;
     yaml) check_yaml ;;
     actions) check_actions ;;
+    exceptions) check_exceptions ;;
     fixture) check_fixture ;;
     promtool) check_promtool ;;
     scripts) check_scripts ;;

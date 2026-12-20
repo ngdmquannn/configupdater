@@ -1,0 +1,11 @@
+# Grype reads this file from the working directory. The CI and Security
+# workflows run grype as a second vulnerability database next to Trivy,
+# with the same policy: fail on a high or critical vulnerability that has a
+# fix.
+fail-on-severity: high
+only-fixed: true
+check-for-app-update: false
+
+# Exceptions go under ignore:. Every entry needs a reason and, since Grype
+# has no expiry field, a `# expires: YYYY-MM-DD` comment on its first line
+# or right above it. hack/verify.sh exceptions fails once that date passes.

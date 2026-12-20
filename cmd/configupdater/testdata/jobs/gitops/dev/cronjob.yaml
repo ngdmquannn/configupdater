@@ -12,16 +12,37 @@ spec:
       template:
         spec:
           restartPolicy: Never
+          securityContext:
+            seccompProfile:
+              type: RuntimeDefault
           initContainers:
             - name: app
               image: registry.example.com/batch/app:dev
               args: ["wait"]
+              securityContext:
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
           containers:
             - name: proxy
               image: registry.example.com/batch/proxy:dev
+              securityContext:
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
             - name: app
               image: registry.example.com/batch/app:dev
               args: ["report", "--v=2"]
+              securityContext:
+                runAsNonRoot: true
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
               env:
                 - name: TZ
                   value: UTC

@@ -7,3 +7,8 @@
 /go.mod           @ngdmquannn
 /go.sum           @ngdmquannn
 /.gitleaks*       @ngdmquannn
+# The image and the scanners: what ships, and what may go unreported.
+/build/                   @ngdmquannn
+/.trivyignore.yaml        @ngdmquannn
+/.grype.yaml              @ngdmquannn
+/.semgrepignore           @ngdmquannn

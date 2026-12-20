@@ -24,8 +24,8 @@ func checkLocal(fsys filesys.FileSystem, dir string, seen map[string]bool) error
 	seen[dir] = true
 	file := ""
 	for _, name := range kustomizationFiles {
-		if fsys.Exists(path.Join(dir, name)) {
-			file = path.Join(dir, name)
+		if fsys.Exists(path.Join(dir, name)) { // nosemgrep: use-filepath-join -- Kustomize file systems take slash paths on every OS
+			file = path.Join(dir, name) // nosemgrep: use-filepath-join -- Kustomize file systems take slash paths on every OS
 			break
 		}
 	}
@@ -103,7 +103,7 @@ func filePaths(k *types.Kustomization) []string {
 // localPath resolves ref against the directory of the kustomization file and
 // requires it to exist in the checkout.
 func localPath(fsys filesys.FileSystem, file, ref string) (string, error) {
-	full := path.Join(path.Dir(file), ref)
+	full := path.Join(path.Dir(file), ref) // nosemgrep: use-filepath-join -- Kustomize file systems take slash paths on every OS
 	if path.IsAbs(ref) || strings.Contains(ref, "://") || !fsys.Exists(full) {
 		return "", fmt.Errorf("%s: %q is not a file or directory in the checkout; remote and absolute paths are not allowed",
 			strings.TrimPrefix(file, "/"), ref)

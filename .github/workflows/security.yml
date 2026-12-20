@@ -5,7 +5,7 @@ on:
     branches: [develop, main, release]
   pull_request:
   schedule:
-    - cron: "17 3 * * 1" # weekly, so new advisories surface without a push
+    - cron: "17 3 * * *" # daily, so new advisories surface without a push
 
 permissions:
   contents: read
@@ -13,6 +13,8 @@ permissions:
 env:
   GITLEAKS_VERSION: 8.30.1
   GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  TRIVY_DISABLE_TELEMETRY: "true"
+  TRIVY_SKIP_VERSION_CHECK: "true"
 
 jobs:
   codeql:
@@ -94,3 +96,157 @@ jobs:
       - name: Scan the full history
         run: |
           "$RUNNER_TEMP/gitleaks" git --redact --verbose .
+
+  # The Go modules, the Dockerfile, the Kubernetes YAML and secrets, with
+  # Trivy. hack/install-scanner.sh pins it; the vulnerability database is
+  # downloaded on each run. .trivyignore.yaml holds the exceptions.
+  trivy-fs:
+    name: Trivy fs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload results to code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install trivy
+        run: hack/install-scanner.sh trivy "$RUNNER_TEMP/scanners"
+      # Every finding, for code scanning.
+      - name: Scan the repository
+        run: >-
+          "$RUNNER_TEMP/scanners/trivy" fs --scanners vuln,secret,misconfig
+          --ignorefile .trivyignore.yaml
+          --format sarif --output "$RUNNER_TEMP/trivy-fs.sarif" .
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-fs.sarif
+          category: trivy-fs
+      # Fails on a high or critical finding; for a vulnerability, only on
+      # one that has a fix.
+      - name: Check for high and critical findings
+        run: >-
+          "$RUNNER_TEMP/scanners/trivy" fs --scanners vuln,secret,misconfig
+          --ignorefile .trivyignore.yaml
+          --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 .
+
+  # A second static analysis next to CodeQL, with the rulesets
+  # hack/install-scanner.sh installs: Go, the Dockerfile, Kubernetes YAML,
+  # the workflows, shell scripts and secrets.
+  opengrep:
+    name: Opengrep
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload results to code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install opengrep and its rules
+        run: |
+          hack/install-scanner.sh opengrep "$RUNNER_TEMP/scanners"
+          hack/install-scanner.sh opengrep-rules "$RUNNER_TEMP/scanners"
+      # Rule IDs without the rules directory as a prefix, so code scanning
+      # and suppression comments use the short ones.
+      - name: Scan the repository
+        run: >-
+          "$RUNNER_TEMP/scanners/opengrep" scan --no-rewrite-rule-ids
+          --config "$RUNNER_TEMP/scanners/opengrep-rules"
+          --sarif-output "$RUNNER_TEMP/opengrep.sarif"
+          --json-output "$RUNNER_TEMP/opengrep.json" .
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ runner.temp }}/opengrep.sarif
+          category: opengrep
+      # Warnings and notes go to code scanning only. To accept an error,
+      # add `# nosemgrep: RULE-ID -- reason` on the line it reports.
+      - name: Check for findings of ERROR severity
+        run: |
+          errors=$(jq '[.results[] | select(.extra.severity == "ERROR")] | length' "$RUNNER_TEMP/opengrep.json")
+          echo "$errors findings of ERROR severity"
+          [ "$errors" = 0 ]
+
+  # The image users pull, so a vulnerability found after the release
+  # surfaces too. The tag is the minor version of the latest release; a
+  # release without an image, or a private package, skips the scan.
+  published-image:
+    name: Published image (${{ matrix.arch }})
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # upload results to code scanning
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # for the release tags
+          persist-credentials: false
+      - name: Find the published image
+        id: image
+        # Skips only when there's no release yet, or when GHCR answers an
+        # anonymous request with 403 or 404: no package, or not public. Any
+        # other answer, such as a 5xx or no answer, fails the job.
+        run: |
+          tag=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
+          if [ -z "$tag" ]; then
+            echo "::notice::no release tag yet; nothing to scan"; exit 0
+          fi
+          minor=$(echo "${tag#v}" | cut -d. -f1,2)
+          repo=ngdmquannn/configupdater
+          skip() { echo "::notice::ghcr.io/$repo:$minor answers $1 to an anonymous request; nothing to scan"; exit 0; }
+          code=$(curl -sS --proto '=https' -o "$RUNNER_TEMP/token.json" -w '%{http_code}' \
+            "https://ghcr.io/token?scope=repository:$repo:pull&service=ghcr.io")
+          case $code in
+            200) ;;
+            403 | 404) skip "$code" ;;
+            *) echo "::error::ghcr.io token request answered $code"; exit 1 ;;
+          esac
+          token=$(jq -r .token "$RUNNER_TEMP/token.json")
+          code=$(curl -sS --proto '=https' -o /dev/null -w '%{http_code}' -I \
+            -H "Authorization: Bearer $token" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+            "https://ghcr.io/v2/$repo/manifests/$minor")
+          case $code in
+            200) echo "image=ghcr.io/$repo:$minor" >> "$GITHUB_OUTPUT" ;;
+            403 | 404) skip "$code" ;;
+            *) echo "::error::ghcr.io manifest request answered $code"; exit 1 ;;
+          esac
+      - name: Install trivy and grype
+        if: steps.image.outputs.image
+        run: |
+          hack/install-scanner.sh trivy "$RUNNER_TEMP/scanners"
+          hack/install-scanner.sh grype "$RUNNER_TEMP/scanners"
+      - name: Scan the image
+        if: steps.image.outputs.image
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          ARCH: ${{ matrix.arch }}
+        run: >-
+          "$RUNNER_TEMP/scanners/trivy" image --image-src remote --platform "linux/$ARCH"
+          --scanners vuln,secret --image-config-scanners misconfig,secret
+          --ignorefile .trivyignore.yaml
+          --format sarif --output "$RUNNER_TEMP/trivy-image.sarif" "$IMAGE"
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: steps.image.outputs.image
+        with:
+          sarif_file: ${{ runner.temp }}/trivy-image.sarif
+          category: trivy-published-image-${{ matrix.arch }}
+      - name: Check for high and critical vulnerabilities
+        if: steps.image.outputs.image
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          status=0
+          "$RUNNER_TEMP/scanners/trivy" image --image-src remote --platform "linux/$ARCH" \
+            --scanners vuln,secret --image-config-scanners misconfig,secret \
+            --ignorefile .trivyignore.yaml \
+            --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$IMAGE" || status=1
+          # .grype.yaml sets the same policy.
+          "$RUNNER_TEMP/scanners/grype" --platform "linux/$ARCH" "registry:$IMAGE" || status=1
+          exit "$status"
