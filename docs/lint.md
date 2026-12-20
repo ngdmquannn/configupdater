@@ -63,7 +63,7 @@ docker run --rm -v "$PWD:/work" -w /work \
   ghcr.io/ngdmquannn/configupdater@<digest> lint app-config.yaml
 ```
 
-In GitLab CI, set `entrypoint: [""]`. Otherwise the runner passes the job's shell to `configupdater` and the job fails before the script runs. The image is based on Alpine, so the script gets `/bin/sh`:
+In GitLab CI, set `entrypoint: [""]`. Otherwise the runner passes the job's shell to `configupdater` and the job fails before the script runs. The image starts from an empty base and adds a few pinned Alpine packages: musl, the CA certificates and busybox. So the script gets `/bin/sh` and the busybox commands, such as `cat`, `sed`, `awk` and `grep`:
 
 ```yaml
 lint-app-config:
@@ -78,7 +78,7 @@ lint-app-config:
     - configupdater lint app-config.yaml
 ```
 
-The image has no `curl`, `jq` or `oras`. Jobs that push artifacts, as the [CI example](../examples/ci/gitlab-ci.yml) does, still need the release archive or another image for those tools.
+The image has no `apk`, so a job can't install packages in it, and it has no `git`, `curl`, `jq` or `oras`. Jobs that need them, such as the [CI example](../examples/ci/gitlab-ci.yml) jobs that push artifacts and the [GitOps render jobs](ci.md), use the release archive in an Alpine image instead.
 
 If `docker pull` fails with `denied`, the package isn't public yet.
 

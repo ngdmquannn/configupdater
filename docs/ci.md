@@ -447,7 +447,7 @@ The CI job applies the same validation and policy as the controller will, but v0
 - **A watch loop**: the job wakes on a schedule or a trigger. Without a trigger, a change can wait up to one schedule interval.
 - **`Direct` write-back**: the job never commits to a branch. It opens a merge request or publishes an artifact.
 
-The OCI flavor also gives up two goals of the proposal: Git no longer records what's deployed, and the change deploys without a merge request. Keep registry audit logs and CI job logs as long as you keep Git history. The two scripts are examples, not a supported interface, and go away when the controller ships. Track that work in the [v0.2.0 milestone](https://github.com/ngdmquannn/configupdater/milestone/1).
+The OCI flavor also gives up two goals of the proposal: Git no longer records what's deployed, and the change deploys without a merge request. Keep registry audit logs and CI job logs as long as you keep Git history. The two scripts are examples, not a supported interface, and go away when the controller ships. Track that work in the [v0.3.0 milestone](https://github.com/ngdmquannn/configupdater/milestone/1).
 
 ## How it's tested
 
