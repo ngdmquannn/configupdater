@@ -101,15 +101,13 @@ jobs:
     permissions:
       contents: read
     env:
-      # The ALPINE_IMAGE of examples/ci/gitlab-render.yml.
+      # The Alpine pin of build/Dockerfile and examples/ci; hack/verify.sh
+      # pins checks that they match.
       IMAGE: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check that the image matches the example jobs
-        run: |
-          grep -qF "ALPINE_IMAGE: $IMAGE" examples/ci/gitlab-render.yml
       - name: Run test/ci-scripts in Alpine
         run: |
           docker run --rm -v "$PWD:/src:ro" -w /tmp "$IMAGE" \
