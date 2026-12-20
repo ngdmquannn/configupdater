@@ -1,0 +1,45 @@
+# Grype reads this file from the working directory. The CI and Security
+# workflows run grype as a second vulnerability database next to Trivy,
+# with the same policy: fail on a high or critical vulnerability that has a
+# fix.
+fail-on-severity: high
+only-fixed: true
+check-for-app-update: false
+
+# Every entry needs a reason. Grype has no expiry date, so each one names
+# the .trivyignore.yaml entry it mirrors: remove both when that one expires.
+ignore:
+  # Mirrors CVE-2026-124747 in .trivyignore.yaml (expires 2027-01-31). The
+  # second rule covers busybox-binsh and ssl_client, built from busybox.
+  - vulnerability: CVE-2026-124747
+    package:
+      name: busybox
+    reason: &busybox >-
+      busybox wget over FTP; configupdater never runs wget, and no alpine:3.25
+      image ships the fixed busybox yet
+  - vulnerability: CVE-2026-124747
+    package:
+      upstream-name: busybox
+    reason: *busybox
+  # Grype rates these High from NVD; Trivy and the distributions rate them
+  # Medium, so .trivyignore.yaml has no entry. Same fix, same wait: remove
+  # them with the entries above, by 2027-01-31.
+  - vulnerability: CVE-2026-38753
+    package:
+      name: busybox
+    reason: &busybox-dos >-
+      busybox awk and ash denial of service from a crafted script; the image
+      runs only the scripts its user gives it, and no alpine:3.25 image ships
+      the fixed busybox yet
+  - vulnerability: CVE-2026-38753
+    package:
+      upstream-name: busybox
+    reason: *busybox-dos
+  - vulnerability: CVE-2026-38755
+    package:
+      name: busybox
+    reason: *busybox-dos
+  - vulnerability: CVE-2026-38755
+    package:
+      upstream-name: busybox
+    reason: *busybox-dos

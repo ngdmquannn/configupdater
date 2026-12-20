@@ -1,0 +1,6 @@
+# Paths Opengrep skips. This file replaces its default list, which also
+# skips build/ and test/, so build/Dockerfile and the test scripts are
+# scanned too. Go tests stay out: they hold secret-shaped strings on
+# purpose, to check that ConfigUpdater rejects them.
+dist/
+*_test.go

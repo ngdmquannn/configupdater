@@ -1,0 +1,43 @@
+# Findings Trivy may skip. The CI, Security and Release workflows pass
+# --ignorefile .trivyignore.yaml. Every entry needs a statement that says why
+# and an expired_at date: Trivy reports the finding again after that date, so
+# the exception gets a second look instead of living forever. Keep
+# .grype.yaml in step for vulnerabilities.
+
+vulnerabilities:
+  # busybox in alpine:3.25. The fix (1.38.0-r12) is in the Alpine package
+  # repository, but no alpine:3.25 image ships it yet, and build/Dockerfile
+  # has no RUN instruction to upgrade it. Dependabot bumps the base image
+  # digest when Alpine publishes one.
+  - id: CVE-2026-124747
+    statement: >-
+      busybox wget over FTP; configupdater never runs wget, and no alpine:3.25
+      image ships the fixed busybox yet
+    expired_at: 2027-01-31
+
+misconfigurations:
+  # Kubernetes manifests that aren't ConfigUpdater's own: Go test fixtures,
+  # and the application Deployment in the sample GitOps repository, which
+  # stays minimal so the example shows only the Component ConfigUpdater
+  # writes. Neither is deployed.
+  - id: KSV-0014
+    paths:
+      - cmd/configupdater/testdata/jobs/gitops/dev/cronjob.yaml
+      - cmd/configupdater/testdata/jobs/gitops/dev/job.yaml
+      - examples/sharded-server/gitops/shard-1/deployment.yaml
+    statement: test fixture or sample application manifest, never deployed
+    expired_at: 2027-06-30
+  - id: KSV-0118
+    paths:
+      - cmd/configupdater/testdata/jobs/gitops/dev/cronjob.yaml
+      - cmd/configupdater/testdata/jobs/gitops/dev/job.yaml
+      - examples/sharded-server/gitops/shard-1/deployment.yaml
+    statement: test fixture or sample application manifest, never deployed
+    expired_at: 2027-06-30
+  # build/pins.Dockerfile only holds image pins for Dependabot; nothing
+  # builds or runs it.
+  - id: DS-0002
+    paths:
+      - build/pins.Dockerfile
+    statement: pins for Dependabot, never built or run
+    expired_at: 2027-06-30
