@@ -1,6 +1,6 @@
 # Security policy
 
-ConfigUpdater holds credentials that can write to GitOps repositories, so a bug in it can reach production. Please report vulnerabilities privately, even while the project is only a design.
+ConfigUpdater holds credentials that can write to GitOps repositories, so a bug in it can reach production. Please report vulnerabilities privately.
 
 ## How to report a vulnerability
 
@@ -10,7 +10,7 @@ Include what you found, how to reproduce it and the impact you expect. I aim to 
 
 ## Supported versions
 
-There is no release yet. Once there is, security fixes go to the latest minor release.
+Security fixes go to the latest minor release. Before v1.0, a minor release (0.x.0) may break compatibility. A patch release (0.x.y) only adds fixes and features, and doesn't break anything.
 
 ## What's in scope
 

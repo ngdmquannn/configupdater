@@ -1,6 +1,6 @@
 # Contributing
 
-The project is in the design phase, so the most useful thing you can do now is read the [proposal](docs/proposals/0001-configupdater.md). Open an issue when something doesn't fit your setup, such as a use case it misses or a flag convention `argTemplate` can't express. Report security problems through [SECURITY.md](SECURITY.md) instead.
+ConfigUpdater v0.1.0 runs from a CI job, and the controller is still in development. The most useful thing you can do now is try [the CI job](docs/ci.md) on your setup or read the [proposal](docs/proposals/0001-configupdater.md). Open an issue when something doesn't fit your setup, such as a use case it misses or a flag convention `argTemplate` can't express. Report security problems through [SECURITY.md](SECURITY.md) instead.
 
 ## Pull requests
 

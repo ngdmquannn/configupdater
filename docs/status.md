@@ -4,7 +4,7 @@ This page is the handoff point between work sessions. Update it in the same comm
 
 ## Current phase
 
-[v0.1.0](https://github.com/ngdmquannn/configupdater/milestone/2) is render in CI, with no controller. A CI job runs `lint` and `render`, then publishes the GitOps tree as an OCI artifact or a merge request. Argo CD syncs the result. [Decision 0002](decisions/0002-render-in-ci.md) explains the trade-offs. The work is on `develop`; `main` still holds only the initial commit.
+[v0.1.0](https://github.com/ngdmquannn/configupdater/milestone/2) is render in CI, with no controller. A CI job runs `lint` and `render`, then publishes the GitOps tree as an OCI artifact or a merge request. Argo CD syncs the result. [Decision 0002](decisions/0002-render-in-ci.md) explains the trade-offs. The work is on `main`, ready to tag as v0.1.0.
 
 ## Done for v0.1.0
 
