@@ -27,7 +27,7 @@ These shipped in the v0.1.0 release:
 These are on `develop` and ship in the next release:
 
 - **Version command**: `configupdater version` and `--version` print the version, commit and commit date of the build ([#33](https://github.com/ngdmquannn/configupdater/issues/33), [lint.md](lint.md#check-the-installed-version)). `render-newest.sh` and the lint CI example print it in the job log.
-- **Release changelog**: comes from `git log`, so it needs no token. It leaves out merge, docs, chore, test, ci and style commits and groups the rest into security fixes, features, bug fixes and other changes (#33).
+- **Release changelog**: comes from `git log`, so it needs no token. It leaves out merge, docs, chore, test, ci and style commits and groups the rest into security fixes, features, bug fixes and other changes ([#33](https://github.com/ngdmquannn/configupdater/issues/33)).
 - **Release dry run**: also runs `goreleaser check`, checks the line the snapshot binary prints, and renders and checks the changelog.
 
 ## Next

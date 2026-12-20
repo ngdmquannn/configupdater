@@ -174,11 +174,11 @@ A sync that fails keeps the revision it started with, and a newer `MOVING_TAG` d
 
 ## Read the job log
 
-The job log is the only place a run reports anything. This log comes from running both scripts on the [sharded-server example](../examples/sharded-server/), with the stand-in registry from `test/ci-scripts`, so the digests are left out. A configuration that passes:
+The job log is the only place a run reports anything. This log comes from running both scripts on the [sharded-server example](../examples/sharded-server/), with the stand-in registry from `test/ci-scripts`, so the digests are left out. The second line comes from `configupdater version`, so the log shows which build checked the file. A configuration that passes:
 
 ```text
 render-newest: rendering registry.example.com/game/arena-config:dev-43-5b6c2d01 (sha256:...)
-configupdater v0.1.1 (commit 85c737d1a2b3, 2026-12-21T10:00:00Z)
+configupdater v0.1.1 (commit 3f9c1e27a0b4, 2026-12-21T10:00:00Z)
 shard-1/app-config: written
 TAG=dev-43-5b6c2d01
 SEQ=43
@@ -189,13 +189,13 @@ TAG=dev-43-85c737db
 DIGEST=sha256:...
 ```
 
-Both revisions have 8 hex digits, like GitLab's `CI_COMMIT_SHORT_SHA` and the example's `tagPattern`. The GitHub example passes 12, `${GITHUB_SHA:0:12}`, as the GitOps revision.
+The revisions in both tags have 8 hex digits, like GitLab's `CI_COMMIT_SHORT_SHA` and the example's `tagPattern`. The GitHub example passes 12, `${GITHUB_SHA:0:12}`, as the GitOps revision.
 
 A configuration the policy rejects stops at render, and nothing is published:
 
 ```text
 render-newest: rendering registry.example.com/game/arena-config:dev-44-5b6c2d01 (sha256:...)
-configupdater v0.1.1 (commit 85c737d1a2b3, 2026-12-21T10:00:00Z)
+configupdater v0.1.1 (commit 3f9c1e27a0b4, 2026-12-21T10:00:00Z)
 shard-1: dev/server/ARENA_ADMIN_KEY: denied by the ConfigUpdater policy
 ```
 

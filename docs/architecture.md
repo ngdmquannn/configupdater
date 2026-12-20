@@ -13,7 +13,7 @@ This page maps the ConfigUpdater code: the `configupdater` command, the packages
 
 Each package does one job:
 
-- **`cmd/configupdater`**: the command line; `lint` and `render` read files, call the packages below and print problems, and `version` prints which build runs
+- **`cmd/configupdater`**: the command line; `lint` and `render` read files, call the packages below and print problems; `version` prints the version, commit and date of the build
 - **`api/v1alpha1`**: the ConfigUpdater resource types, their defaults and their validation
 - **`internal/appconfig`**: parses `app-config.yaml` and merges an environment's overrides onto the workload defaults
 - **`internal/flagschema`**: parses a flag schema JSON, the one CI attaches to an image, and reports names it doesn't declare

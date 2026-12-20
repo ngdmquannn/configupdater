@@ -26,7 +26,7 @@ case $1 in
   version)
     # Before v0.1.1, configupdater had no version command.
     [ -z "${STUB_NO_VERSION-}" ] || { echo 'configupdater: unknown command "version"' >&2; exit 2; }
-    echo "configupdater v0.1.1 (commit 85c737d1a2b3, 2026-12-21T10:00:00Z)" ;;
+    echo "configupdater v0.1.1 (commit 3f9c1e27a0b4, 2026-12-21T10:00:00Z)" ;;
 esac
 EOF
 chmod +x "$t/cu/configupdater"
@@ -171,7 +171,7 @@ push_cfg dev-1-aaaaaaa
 stdout=$(PATH="$t/bin:$t/cu" sh "$root/examples/ci/render-newest.sh" "$cfg" dev "$t/gitops" "$t/cu.yaml" 2>"$t/stderr"); rc=$?
 out=$(cat "$t/stderr")
 want_rc 0
-want_out "configupdater v0.1.1 (commit 85c737d1a2b3, 2026-12-21T10:00:00Z)"
+want_out "configupdater v0.1.1 (commit 3f9c1e27a0b4, 2026-12-21T10:00:00Z)"
 want_log "configupdater version"
 case $stdout in *configupdater*) out=$stdout; bad "the version line is on stdout" ;; esac
 

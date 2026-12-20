@@ -31,14 +31,14 @@ In CI, pin the archive's SHA-256 instead, as the [CI example](../examples/ci/git
 From v0.1.1, `configupdater version` prints one line on standard output and exits 0; `configupdater --version` does the same. The binary from a release archive prints the tag, the commit and the commit date:
 
 ```text
-configupdater v0.1.1 (commit 85c737d1a2b3, 2026-12-21T10:00:00Z)
+configupdater v0.1.1 (commit 3f9c1e27a0b4, 2026-12-21T10:00:00Z)
 ```
 
 Other builds print what Go recorded:
 
-- **`go install` at a tag**: the tag only, `configupdater v0.1.1`
-- **`go build` in a checkout**: a pseudo-version, the commit and its date; `-dirty` marks uncommitted changes, as in `(commit 85c737d1a2b3-dirty, 2026-12-21T10:00:00Z)`
-- **No build information**: `configupdater devel`
+- **`go install` with `@latest` or `@v0.1.1`**: the tag only, `configupdater v0.1.1`
+- **`go build` in a checkout**: the version Go derives from Git, then the commit and its date, as in `configupdater v0.1.2-0.20261221100000-3f9c1e27a0b4 (commit 3f9c1e27a0b4, 2026-12-21T10:00:00Z)`. On a tagged commit the version is the tag. Uncommitted changes add `+dirty` to the version and `-dirty` to the commit.
+- **`go run`, or a build with `-buildvcs=false`**: `configupdater devel`
 
 The [CI example](../examples/ci/gitlab-ci.yml) runs it before `lint`, so the job log shows which build checked the file.
 
