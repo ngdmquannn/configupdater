@@ -4,7 +4,7 @@
 
 ## Install
 
-From v0.1.0, download the archive for your platform from the [releases page](https://github.com/ngdmquannn/configupdater/releases) and verify it as shown below. To build from source instead, use Go 1.27 or later:
+From v0.1.0, download the archive for your platform from the [releases page](https://github.com/ngdmquannn/configupdater/releases) and verify it as shown below, or, from v0.2.0, [use the container image](#use-the-container-image). To build from source instead, use Go 1.27 or later:
 
 ```sh
 go install github.com/ngdmquannn/configupdater/cmd/configupdater@latest
@@ -19,12 +19,68 @@ Each release has a `checksums.txt` file with the SHA-256 of every archive and of
 ```sh
 cosign verify-blob checksums.txt \
   --bundle checksums.txt.sigstore.json \
-  --certificate-identity-regexp '^https://github.com/ngdmquannn/configupdater/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
+  --certificate-identity-regexp '^https://github\.com/ngdmquannn/configupdater/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 sha256sum --ignore-missing -c checksums.txt
 ```
 
 In CI, pin the archive's SHA-256 instead, as the [CI example](../examples/ci/gitlab-ci.yml) does with `CONFIGUPDATER_SHA256`.
+
+### Use the container image
+
+From v0.2.0, each release also publishes `ghcr.io/ngdmquannn/configupdater` for `linux/amd64` and `linux/arm64`. Each release tags the image twice, as `vX.Y.Z` and `X.Y`, and never as `latest`. `X.Y` moves to each patch release, so pin the image by digest. Look the digest up once:
+
+```sh
+docker buildx imagetools inspect ghcr.io/ngdmquannn/configupdater:v0.2.0 \
+  --format '{{ .Manifest.Digest }}'
+```
+
+`<digest>` below is the whole `sha256:…` value it prints. The release workflow signs that digest with a keyless cosign signature. Use cosign v3 or later; it reads the Sigstore bundle the release attaches. Check the signature against the release you looked up before you use the image:
+
+```sh
+cosign verify ghcr.io/ngdmquannn/configupdater@<digest> \
+  --certificate-identity https://github.com/ngdmquannn/configupdater/.github/workflows/release.yml@refs/tags/v0.2.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+To accept any release instead, replace `--certificate-identity` with the regular expression below. It passes an image from any `vX.Y.Z` tag, so keep the digest pinned:
+
+```sh
+  --certificate-identity-regexp '^https://github\.com/ngdmquannn/configupdater/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
+```
+
+The image also carries an SPDX SBOM for each platform, and the signature covers it. To read the one for `linux/amd64`:
+
+```sh
+docker buildx imagetools inspect ghcr.io/ngdmquannn/configupdater@<digest> \
+  --format '{{ json (index .SBOM "linux/amd64").SPDX }}'
+```
+
+The entrypoint is `configupdater`, so pass the subcommand to `docker run`. The image runs as UID 65532, so the files you mount must be readable by other users:
+
+```sh
+docker run --rm -v "$PWD:/work" -w /work \
+  ghcr.io/ngdmquannn/configupdater@<digest> lint app-config.yaml
+```
+
+In GitLab CI, set `entrypoint: [""]`. Otherwise the runner passes the job's shell to `configupdater` and the job fails before the script runs. The image is based on Alpine, so the script gets `/bin/sh`:
+
+```yaml
+lint-app-config:
+  stage: test
+  image:
+    name: ghcr.io/ngdmquannn/configupdater:v0.2.0@<digest>
+    entrypoint: [""]
+  rules:
+    - changes: [app-config.yaml]
+  script:
+    - configupdater version
+    - configupdater lint app-config.yaml
+```
+
+The image has no `curl`, `jq` or `oras`. Jobs that push artifacts, as the [CI example](../examples/ci/gitlab-ci.yml) does, still need the release archive or another image for those tools.
+
+If `docker pull` fails with `denied`, the package isn't public yet.
 
 ### Check the installed version
 

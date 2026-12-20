@@ -36,6 +36,7 @@ These are on `develop` and ship in v0.1.2:
 
 - **Jobs and CronJobs**: `targets[].workloads[].kind` accepts `Job` and `CronJob` ([#9](https://github.com/ngdmquannn/configupdater/issues/9), [decision 0003](decisions/0003-job-and-cronjob-workloads.md)). [render.md](render.md#select-jobs-and-cronjobs) shows the selection, and [ci.md](ci.md#run-jobs-and-cronjobs-with-argo-cd) lists what each Argo CD sync option does to a changed Job. Only Argo CD 3.6.3 was tested; Flux is unverified.
 - **End-to-end test**: `hack/e2e/kind.sh` now passes eight cases, adding `job` and `cronjob`. The Job and CronJob run `public.ecr.aws/docker/library/redis:8.10.1-alpine` with `imagePullPolicy: Never`, so the image must already be on the node. The script never pulls it; [CONTRIBUTING](../CONTRIBUTING.md#running-the-e2e-test) has the load command.
+- **CLI image**: each release from v0.2.0 pushes a multi-arch `ghcr.io/ngdmquannn/configupdater` image with an SBOM attestation and a keyless cosign signature ([lint.md](lint.md#use-the-container-image)). The tag run is the first real push and signature.
 
 ## Next
 

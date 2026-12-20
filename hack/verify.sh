@@ -5,7 +5,7 @@
 #   hack/verify.sh               # everything
 #   hack/verify.sh prose agents  # part of what the CI workflow runs
 #
-# Checks: go, lint, secrets, yaml, actions, fixture, scripts, diagrams,
+# Checks: go, lint, secrets, yaml, actions, fixture, scripts, pins, diagrams,
 # architecture, prose, agents, private-terms.
 #
 # A check whose tool is missing is skipped with a warning (Go, golangci-lint,
@@ -111,6 +111,34 @@ check_scripts() {
   else bad "test/install-syft/run.sh failed"; fi
 }
 
+check_pins() {
+  echo "Image pins"
+  # build/pins.Dockerfile holds the BuildKit and SBOM scanner pins, which
+  # Dependabot can update there. Every other copy must match it, and the
+  # Alpine pin of the CLI image must match the CI examples.
+  local bad_pins=0 buildkit sbom alpine f ref
+  buildkit=$(sed -nE 's/^FROM ([^ ]+) AS buildkit$/\1/p' build/pins.Dockerfile 2>/dev/null)
+  sbom=$(sed -nE 's/^FROM ([^ ]+) AS sbom$/\1/p' build/pins.Dockerfile 2>/dev/null)
+  alpine=$(sed -nE 's/^FROM (alpine:[^ ]+)$/\1/p' build/Dockerfile)
+  if [ -z "$buildkit" ] || [ -z "$sbom" ] || [ -z "$alpine" ]; then
+    bad "build/pins.Dockerfile needs a buildkit and an sbom stage, build/Dockerfile an alpine FROM"; return
+  fi
+  # pin_check NAME PIN FILE...: each file names the image, always as PIN.
+  pin_check() {
+    local name=$1 pin=$2; shift 2
+    for f in "$@"; do
+      grep -qF "$pin" "$f" || { bad "$f doesn't use $pin (from $name)"; bad_pins=1; }
+      for ref in $(grep -oE "${pin%%:*}:[^ \"'{,]+" "$f" | sort -u); do
+        [ "$ref" = "$pin" ] || { bad "$f uses $ref, not $pin (from $name)"; bad_pins=1; }
+      done
+    done
+  }
+  pin_check build/pins.Dockerfile "$buildkit" .github/workflows/ci.yml .github/workflows/release.yml
+  pin_check build/pins.Dockerfile "$sbom" .goreleaser.yaml
+  pin_check build/Dockerfile "$alpine" examples/ci/gitlab-ci.yml examples/ci/gitlab-render.yml
+  [ "$bad_pins" = 0 ] && pass "ci.yml, release.yml, .goreleaser.yaml and examples/ci match the image pins"
+}
+
 check_diagrams() {
   echo "Diagrams"
   if ! command -v d2 >/dev/null; then warn "d2 not installed"; return; fi
@@ -203,7 +231,7 @@ check_private_terms() {
 }
 
 checks=("$@")
-[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml actions fixture scripts diagrams architecture prose agents private-terms)
+[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml actions fixture scripts pins diagrams architecture prose agents private-terms)
 for check in "${checks[@]}"; do
   case $check in
     go) check_go ;;
@@ -213,6 +241,7 @@ for check in "${checks[@]}"; do
     actions) check_actions ;;
     fixture) check_fixture ;;
     scripts) check_scripts ;;
+    pins) check_pins ;;
     diagrams) check_diagrams ;;
     architecture) check_architecture ;;
     prose) check_prose ;;
