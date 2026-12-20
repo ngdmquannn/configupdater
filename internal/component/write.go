@@ -24,9 +24,15 @@ func Write(dir string, h Header, patches []Patch) (changed bool, err error) {
 // WriteDir makes target hold exactly the files in want. It returns false
 // and touches nothing when it already does. Otherwise it writes a fresh
 // directory next to target and swaps it in, so stale files disappear. It
-// refuses to write through a symlinked target; the caller checks that the
-// parent directories are not symlinks.
+// refuses to write through a symlinked target and refuses file names with
+// a path in them; the caller checks that the parent directories are not
+// symlinks.
 func WriteDir(target string, want map[string][]byte) (changed bool, err error) {
+	for name := range want {
+		if name == "" || name == "." || name == ".." || filepath.Base(name) != name {
+			return false, fmt.Errorf("file name %q must be a plain name inside %s", name, target)
+		}
+	}
 	if info, err := os.Lstat(target); err == nil && !info.IsDir() {
 		return false, fmt.Errorf("%s is not a directory (a symlink?); refusing to write", target)
 	}

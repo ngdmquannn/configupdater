@@ -60,3 +60,16 @@ func TestHeaderComment(t *testing.T) {
 		t.Error("Comment accepted a newline in the source")
 	}
 }
+
+func TestWriteDirRejectsPathsInNames(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "app-alerts")
+	for _, name := range []string{"", ".", "..", "../escape.yaml", "sub/a.yaml", "/abs.yaml"} {
+		if _, err := WriteDir(target, map[string][]byte{name: []byte("x\n")}); err == nil {
+			t.Errorf("WriteDir accepted the file name %q", name)
+		}
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("WriteDir left files behind: %v", entries)
+	}
+}
