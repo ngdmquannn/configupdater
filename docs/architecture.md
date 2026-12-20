@@ -69,7 +69,7 @@ The packages under `internal/` stay shared, so `render` shows what the controlle
 The lane at the bottom of the diagram shows the GitHub Actions workflows:
 
 - **CI**: runs the tests, golangci-lint, `hack/verify.sh` checks and a goreleaser snapshot of the release, scanned with Trivy and Grype, on pull requests and on pushes to `develop`, `main` and `release`; renders `examples/alerts` and checks it with a pinned `promtool`; runs the `examples/ci` script tests on Alpine; checks commit messages on pull requests
-- **Security**: CodeQL, govulncheck and a full-history gitleaks scan on the same events and weekly; Trivy and Opengrep on the code, and Trivy and Grype on the published image, every day; dependency review on pull requests. [CONTRIBUTING](../CONTRIBUTING.md#security-scans) lists the scans
+- **Security**: CodeQL, govulncheck, a full-history gitleaks scan, Trivy and Opengrep on the code, on the same events and every day; Trivy and Grype on the published image every day; dependency review on pull requests. [CONTRIBUTING](../CONTRIBUTING.md#security-scans) lists the scans
 - **Scorecard**: the OpenSSF supply-chain rating, on `develop` and weekly
 - **Release**: on a `vX.Y.Z` tag, builds the archives with goreleaser, writes an SBOM for each and signs the checksums with cosign. It also pushes the multi-arch CLI image to GHCR, `ghcr.io/ngdmquannn/configupdater`, with an SBOM attestation and a cosign signature on its digest. Before it builds anything, it runs govulncheck and Trivy on the tagged commit
 

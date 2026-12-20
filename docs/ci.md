@@ -1,6 +1,6 @@
 # Render in CI and publish to Argo CD
 
-v0.1.0 has no controller, so you run ConfigUpdater from a CI job instead. The job picks the newest `app-config.yaml` from your registry, runs `configupdater lint` and `configupdater render` (for alert rules, `promtool`, `configupdater render-alerts` and `promtool` again), and publishes the result: as an OCI artifact that Argo CD syncs, or as a merge request against your GitOps repository. This page shows how to set up that job, point Argo CD at the artifact, read the job log, run Kubernetes Jobs and CronJobs under Argo CD, and render alert rules in GitLab CI. [Decision 0002](decisions/0002-render-in-ci.md) records why v0.1.0 works this way and what it gives up.
+v0.2.0 has no controller yet, so you run ConfigUpdater from CI jobs instead. The job picks the newest `app-config.yaml` from your registry, runs `configupdater lint` and `configupdater render` (for alert rules, `promtool`, `configupdater render-alerts` and `promtool` again), and publishes the result: as an OCI artifact that Argo CD syncs, or as a merge request against your GitOps repository. This page shows how to set up that job, point Argo CD at the artifact, read the job log, run Kubernetes Jobs and CronJobs under Argo CD, and render alert rules in GitLab CI. [Decision 0002](decisions/0002-render-in-ci.md) records why v0.1.0 works this way and what it gives up.
 
 ## How the job works
 
@@ -101,6 +101,7 @@ The [proposal](proposals/0001-configupdater.md#pull-request-mode) says `configup
 Jobs for one environment must never overlap. `publish-oci.sh` doesn't lock; it only notices when `MOVING_TAG` moved while it ran, and fails. Serialize the jobs in the CI platform:
 
 - **GitLab**: `resource_group: configupdater-dev` on the job. To run waiting jobs in pipeline order, set the group's `process_mode` to `oldest_first` once, through `PUT /projects/:id/resource_groups/configupdater-dev`. A group exists only after a job that names it has run.
+- **Timeouts**: the GitLab branch jobs time out after 15 minutes, so a registry or GitLab API that hangs can't hold the resource group while every schedule queues behind it. The merge request checks time out after 10.
 - **GitHub**: `concurrency: {group: configupdater-dev, cancel-in-progress: false}`. A new run waits and replaces any run already waiting, which is fine because it renders the newest tag anyway.
 
 ### Fetch the whole history
@@ -295,6 +296,10 @@ dev-44-bbbbbbb
 | 1 | A change outside the files the renderer writes, listed on the next lines | `propose-mr: refusing to propose changes outside the files the renderer writes:` |
 | 1 | `AUTO_MERGE=1`, but the project may merge without a passing pipeline | See [auto-merge](#let-alert-merge-requests-merge-automatically). |
 | 2 | A usage, Git or API error, such as `AUTO_MERGE=1` with kind `config` | `propose-mr: AUTO_MERGE is for alerts only; a person merges every config merge request` |
+| 2 | Git answered `HTTP Basic: Access denied` to the push: the bot's token expired, was revoked or lacks `write_repository` | `propose-mr: can't push configupdater-alerts/api-prod` |
+| 2 | The GitLab API answered 401 or 403: `GITOPS_API_TOKEN` expired or lacks `read_api` | `propose-mr: can't read the settings of project 42 from the GitLab API` |
+
+GitLab project access tokens expire. Give each one a rotation date in your calendar, ahead of its expiry, and turn on pipeline failure notifications for the user who owns the schedule: a failing scheduled pipeline notifies only that user.
 
 One AppConfig with a huge `seq` pins the environment: nothing with a lower `seq` publishes until someone deletes the tags with that `seq`. For the OCI flavor that's the tags in both repositories; for the merge request flavor, the tag in the configuration repository and the `configupdater/<name>` branch.
 
@@ -320,15 +325,15 @@ v0.2.0 ships GitLab jobs that render a developer's alert rules with [`render-ale
 
 ### How the alert jobs work
 
-The application pipeline publishes `alert-rules.yaml`, and four jobs in the GitOps project take it from there:
+The application pipeline checks and publishes `alert-rules.yaml`, and four jobs in the GitOps project take it from there:
 
-1. **`publish-alert-rules`** (application pipeline) pushes `alert-rules.yaml` to `ALERTS_REPO` as `<ENV_PREFIX>-<pipeline IID>-<short SHA>`, with artifact type `application/vnd.ngdmquannn.configupdater.alertrules.v1+yaml`. It runs on protected branches when the file changes. The optional `trigger-render` job then starts the GitOps pipeline.
-2. **`configupdater-alerts-prod-render`** (GitOps pipeline, pull access only) runs `render-newest.sh` with `RENDER_KIND=alerts`. It picks the tag with the highest `seq`, refuses a file over 64 KiB, runs `promtool check rules --lint-fatal` on the developer's file, then `render-alerts`, then `promtool` on the rendered rules.
-3. **`configupdater-alerts-prod`** (environment `configupdater-alerts-prod`, the alerts bot's token) runs `propose-mr.sh alerts`. It commits only `**/app-alerts/kustomization.yaml` and `**/app-alerts/prometheusrule.yaml`, runs the checks of `alerts-mr-check` on that commit, and pushes `configupdater-alerts/<name>` with the title `alerts(<name>): <tag>`.
+1. **`alert-rules-check`** and **`publish-alert-rules`** (application pipeline): `alert-rules-check` runs `promtool check rules --lint-fatal alert-rules.yaml` from a `prom/prometheus` image pinned by digest, in merge requests and before publishing. `publish-alert-rules` needs it, and pushes `alert-rules.yaml` to `ALERTS_REPO` as `<ENV_PREFIX>-<pipeline IID>-<short SHA>`, with artifact type `application/vnd.ngdmquannn.configupdater.alertrules.v1+yaml`. It runs on protected branches when the file changes. The optional `trigger-render` job then starts the GitOps pipeline.
+2. **`configupdater-alerts-prod-render`** (GitOps pipeline, pull access only, only when `ALERTS_REPO` is set) runs `render-newest.sh` with `RENDER_KIND=alerts`. It picks the tag with the highest `seq`, refuses a file over 64 KiB, runs `promtool check rules --lint-fatal` on the developer's file, then `render-alerts`, then `promtool` on the rendered rules.
+3. **`configupdater-alerts-prod`** (environment `configupdater-alerts-prod`, the alerts bot's token, only when `ALERTS_REPO` is set) runs `propose-mr.sh alerts`. It commits only `**/app-alerts/kustomization.yaml` and `**/app-alerts/prometheusrule.yaml`, runs the checks of `alerts-mr-check` on that commit, and pushes `configupdater-alerts/<name>` with the title `alerts(<name>): <tag>`.
 4. **`alerts-mr-check`** runs in the pipeline of each merge request from `configupdater-alerts/<name>`. [`check-alerts-mr.sh`](../examples/ci/check-alerts-mr.sh) reads `spec.alerts.path`, `rule.name` and `rule.namespace` from the ConfigUpdater file as committed at the merge request's diff base, never from the merge request. It allows changes only to the two files in that `<path>/app-alerts/`, each starting with the header `render-alerts` writes: the fixed `kustomization.yaml` and one PrometheusRule document with that name and namespace.
 5. **`alerts-bot-check`** runs in every merge request pipeline. [`check-bot-mr.sh`](../examples/ci/check-bot-mr.sh) fails a pipeline the alerts bot started from any branch but `configupdater-alerts/<name>` for a name in `ALERTS_CU_FILES`, so the bot's merge requests can't skip `alerts-mr-check`.
 
-Both check jobs read their scripts from the merge request's diff base, never from the merge request. The jobs are in [`gitlab-render.yml`](../examples/ci/gitlab-render.yml) and [`gitlab-ci.yml`](../examples/ci/gitlab-ci.yml). Add a render and a propose job for each environment whose ConfigUpdater sets `spec.alerts`, and its name to `ALERTS_CU_FILES`.
+Both check jobs read their scripts from the merge request's diff base, never from the merge request. The jobs that run `oras` in `gitlab-ci.yml` extend `.oras`, which sets `entrypoint: [""]`: the oras image's entrypoint is `/bin/oras`, and the runner needs to start its shell. The jobs are in [`gitlab-render.yml`](../examples/ci/gitlab-render.yml) and [`gitlab-ci.yml`](../examples/ci/gitlab-ci.yml). Add a render and a propose job for each environment whose ConfigUpdater sets `spec.alerts`, and its name to `ALERTS_CU_FILES`.
 
 ### Set the CI/CD variables
 
@@ -349,6 +354,8 @@ In the GitOps project:
 | `PROMTOOL_SHA256` | All | Its line in the release's `sha256sums.txt`; for 3.17.0, `9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427` |
 | `GITOPS_ALERTS_PUSH_TOKEN` | `configupdater-alerts-prod` | The alerts bot: a project access token on the GitOps project, role Developer, scope `write_repository`. Not the config bot's `GITOPS_PUSH_TOKEN`. |
 | `GITOPS_API_TOKEN` | `configupdater-alerts-prod` | Only with `AUTO_MERGE=1`: a token with scope `read_api` on the GitOps project. `propose-mr.sh` reads the project's merge settings with it. |
+
+The examples assume amd64 runners: `ORAS_URL` and `PROMTOOL_URL` point at `linux-amd64` archives, and `CONFIGUPDATER_URL` should too. On arm64 runners, swap each archive URL for its `arm64` build and its SHA-256 with it.
 
 The render job has no environment, so it sees only the variables scoped to all environments: the pull credential, never a token. Set these in the CI file itself, as the example does:
 
@@ -438,9 +445,18 @@ check-alerts-mr: not a change render-alerts makes for configupdater/prod.yaml: p
 
 A hand edit inside `app-alerts/`, such as another `metadata.namespace`, fails with `check-alerts-mr: prod/app-alerts/prometheusrule.yaml isn't what render-alerts writes`. A bot merge request from another branch fails `alerts-bot-check` with `check-bot-mr: the alerts bot may only open merge requests from configupdater-alerts/<name> for a <name> in ALERTS_CU_FILES, not from feature/x`. Both scripts exit 0 when the check passes, 1 when it fails and 2 on a usage or Git error.
 
-## What v0.1.0 lacks next to the controller
+## Upgrade from v0.1.x
 
-The CI job applies the same validation and policy as the controller will, but v0.1.0 doesn't have:
+Nothing in the CLI breaks. v0.2.0 adds `render-alerts`, `spec.alerts` and the `Job` and `CronJob` workload kinds; v0.1.x had no container image, so there's nothing to migrate there. A GitLab setup copied from the v0.1.1 examples needs these changes when it takes the new `gitlab-render.yml`:
+
+1. Merge `ci/propose-mr.sh` into `PUBLISH_BRANCH` before the new jobs run, and `ci/check-alerts-mr.sh` and `ci/check-bot-mr.sh` too if you add the alert jobs.
+2. Expect two jobs for each merge request environment: `configupdater-prod-render`, then `configupdater-prod`. The render job has no environment.
+3. Scope `REGISTRY_HOST`, `CONFIG_PULL_USER`, `CONFIG_PULL_PASSWORD`, `CONFIG_REPO`, `CONFIGUPDATER_URL` and `CONFIGUPDATER_SHA256` to all environments, so the render job sees them. Keep `GITOPS_PUSH_TOKEN` scoped to `configupdater-prod`.
+4. Merge the new `workflow:` rules into your own, so `configupdater/*` and `configupdater-alerts/*` get merge request pipelines only.
+
+## What render in CI lacks next to the controller
+
+The CI job applies the same validation and policy as the controller will, but v0.2.0 doesn't have:
 
 - **A flag schema check against the deployed image**: render doesn't check one. `lint --schema` in the application pipeline is the only compatibility check; see [Lint](lint.md#check-against-a-flag-schema).
 - **Status, Events or metrics**: a failed run shows up only in the CI job log.
