@@ -148,7 +148,7 @@ jobs:
           hack/install-scanner.sh opengrep "$RUNNER_TEMP/scanners"
           hack/install-scanner.sh opengrep-rules "$RUNNER_TEMP/scanners"
       # Rule IDs without the rules directory as a prefix, so code scanning
-      # and nosemgrep comments use the short ones.
+      # and suppression comments use the short ones.
       - name: Scan the repository
         run: >-
           "$RUNNER_TEMP/scanners/opengrep" scan --no-rewrite-rule-ids

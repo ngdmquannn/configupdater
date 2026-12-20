@@ -32,7 +32,7 @@ hack/install-scanner.sh trivy "$TMPDIR/scanners"
   --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 .
 ```
 
-To accept a finding, add it to `.trivyignore.yaml` with a statement and an `expired_at` date, and mirror a vulnerability in `.grype.yaml`. For an Opengrep finding, add `# nosemgrep: RULE-ID` with a reason on the line it reports.
+To accept a finding, add it to `.trivyignore.yaml` with a statement and an `expired_at` date, and mirror a vulnerability in `.grype.yaml`. For an Opengrep finding, add `# nosemgrep: RULE-ID -- REASON` on the line it reports.
 
 ## Running the e2e test
 

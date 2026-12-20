@@ -1,8 +1,10 @@
 # Findings Trivy may skip. The CI, Security and Release workflows pass
 # --ignorefile .trivyignore.yaml. Every entry needs a statement that says why
 # and an expired_at date: Trivy reports the finding again after that date, so
-# the exception gets a second look instead of living forever. Keep
-# .grype.yaml in step for vulnerabilities.
+# the exception gets a second look instead of living forever, and
+# hack/verify.sh exceptions fails. A vulnerability entry also needs purls,
+# so it covers one package, not the CVE everywhere. Keep .grype.yaml in
+# step for vulnerabilities.
 
 misconfigurations:
   # Kubernetes manifests that aren't ConfigUpdater's own: Go test fixtures,

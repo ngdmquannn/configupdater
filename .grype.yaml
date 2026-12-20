@@ -6,6 +6,6 @@ fail-on-severity: high
 only-fixed: true
 check-for-app-update: false
 
-# Exceptions go under ignore:. Every entry needs a reason. Grype has no
-# expiry date, so each one names the .trivyignore.yaml entry it mirrors:
-# remove both when that one expires.
+# Exceptions go under ignore:. Every entry needs a reason and, since Grype
+# has no expiry field, a `# expires: YYYY-MM-DD` comment on its first line
+# or right above it. hack/verify.sh exceptions fails once that date passes.

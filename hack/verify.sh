@@ -5,8 +5,8 @@
 #   hack/verify.sh               # everything
 #   hack/verify.sh prose agents  # part of what the CI workflow runs
 #
-# Checks: go, lint, secrets, yaml, actions, fixture, promtool, scripts, pins,
-# diagrams, architecture, prose, agents, private-terms.
+# Checks: go, lint, secrets, yaml, actions, exceptions, fixture, promtool,
+# scripts, pins, diagrams, architecture, prose, agents, private-terms.
 #
 # A check whose tool is missing is skipped with a warning (Go, golangci-lint,
 # gitleaks, PyYAML, kubectl or kustomize, promtool, shellcheck, d2). CI runs
@@ -82,6 +82,21 @@ check_actions() {
   else bad "test/check-actions/run.sh failed"; fi
 }
 
+check_exceptions() {
+  echo "Scanner exceptions"
+  # Every Trivy and Grype exception has a reason and an expiry that hasn't
+  # passed, and every Opengrep suppression names its rule and a reason.
+  if ! python3 -I -c 'import yaml' 2>/dev/null; then
+    if [ -n "${CI-}" ]; then bad "PyYAML not installed (required in CI)"
+    else warn "PyYAML not installed"; fi
+    return
+  fi
+  if python3 -I hack/check-exceptions.py .; then pass "every exception has a reason and a live expiry"
+  else bad "an exception is expired or malformed (hack/check-exceptions.py)"; fi
+  if test/check-exceptions/run.sh; then pass "hack/check-exceptions.py passes test/check-exceptions"
+  else bad "test/check-exceptions/run.sh failed"; fi
+}
+
 check_fixture() {
   echo "Kustomize fixture"
   local fixture build=""
@@ -121,7 +136,7 @@ check_promtool() {
 
 check_scripts() {
   echo "Shell scripts"
-  local scripts=(examples/ci/*.sh hack/e2e/kind.sh hack/install-syft.sh hack/install-scanner.sh test/ci-scripts/run.sh test/ci-scripts/oras test/check-actions/run.sh test/install-syft/run.sh test/install-scanner/run.sh)
+  local scripts=(examples/ci/*.sh hack/e2e/kind.sh hack/install-syft.sh hack/install-scanner.sh test/ci-scripts/run.sh test/ci-scripts/oras test/check-actions/run.sh test/check-exceptions/run.sh test/install-syft/run.sh test/install-scanner/run.sh)
   # CI must run shellcheck; only a local run may skip it.
   if ! command -v shellcheck >/dev/null; then
     if [ -n "${CI-}" ]; then bad "shellcheck not installed (required in CI)"
@@ -262,7 +277,7 @@ check_private_terms() {
 }
 
 checks=("$@")
-[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml actions fixture promtool scripts pins diagrams architecture prose agents private-terms)
+[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml actions exceptions fixture promtool scripts pins diagrams architecture prose agents private-terms)
 for check in "${checks[@]}"; do
   case $check in
     go) check_go ;;
@@ -270,6 +285,7 @@ for check in "${checks[@]}"; do
     secrets) check_secrets ;;
     yaml) check_yaml ;;
     actions) check_actions ;;
+    exceptions) check_exceptions ;;
     fixture) check_fixture ;;
     promtool) check_promtool ;;
     scripts) check_scripts ;;

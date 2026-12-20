@@ -49,8 +49,9 @@ jobs:
       # Prose, AGENTS.md, YAML, action pins in examples/ci, the Kustomize
       # example (kubectl is on the runner), the examples/ci scripts
       # (shellcheck is on the runner) and the architecture diagram and
-      # decision index, and the image pins (build/pins.Dockerfile).
-      - run: hack/verify.sh prose agents yaml actions fixture scripts architecture pins
+      # decision index, the image pins (build/pins.Dockerfile) and the
+      # scanner exceptions (hack/check-exceptions.py).
+      - run: hack/verify.sh prose agents yaml actions exceptions fixture scripts architecture pins
 
   # Render examples/alerts with the built binary and check the developer's
   # file and the result with promtool, as the GitOps pipeline does before it
