@@ -52,6 +52,42 @@ jobs:
       # decision index, and the image pins (build/pins.Dockerfile).
       - run: hack/verify.sh prose agents yaml actions fixture scripts architecture pins
 
+  # Render examples/alerts with the built binary and check the result with
+  # promtool, as the GitOps pipeline does before it proposes alert changes.
+  # The image is pinned by digest; keep its minor version close to the
+  # Prometheus the clusters run.
+  alerts:
+    name: Alert rules
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Render examples/alerts for dev and prod
+        run: |
+          go build -o "$RUNNER_TEMP/configupdater" ./cmd/configupdater
+          cp -R examples/alerts/gitops "$RUNNER_TEMP/gitops"
+          mkdir "$RUNNER_TEMP/rules"
+          for env in dev prod; do
+            "$RUNNER_TEMP/configupdater" render-alerts \
+              --config "examples/alerts/configupdater-$env.yaml" \
+              --gitops "$RUNNER_TEMP/gitops" \
+              --source "registry.example.com/api/alert-rules:$env-12-abcdef12" \
+              --digest sha256:0000000000000000000000000000000000000000000000000000000000000000 \
+              --rule-file "$RUNNER_TEMP/rules/rules-$env.yaml" \
+              examples/alerts/alert-rules.yaml
+          done
+      - name: Check the rendered rules with promtool
+        run: |
+          docker run --rm --network none -v "$RUNNER_TEMP/rules:/rules:ro" --entrypoint promtool \
+            prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c \
+            check rules --lint-fatal /rules/rules-dev.yaml /rules/rules-prod.yaml
+
   # The Release workflow only runs on a tag, so rehearse it here: a mistake
   # in it then fails a pull request instead of a release.
   release:

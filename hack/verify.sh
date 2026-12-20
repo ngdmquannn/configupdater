@@ -5,11 +5,12 @@
 #   hack/verify.sh               # everything
 #   hack/verify.sh prose agents  # part of what the CI workflow runs
 #
-# Checks: go, lint, secrets, yaml, actions, fixture, scripts, pins, diagrams,
-# architecture, prose, agents, private-terms.
+# Checks: go, lint, secrets, yaml, actions, fixture, promtool, scripts, pins,
+# diagrams, architecture, prose, agents, private-terms.
 #
 # A check whose tool is missing is skipped with a warning (Go, golangci-lint,
-# gitleaks, PyYAML, kubectl or kustomize, shellcheck, d2). The private-terms check reads a local, never-committed list
+# gitleaks, PyYAML, kubectl or kustomize, promtool, shellcheck, d2). CI runs
+# promtool from a pinned prom/prometheus image instead (.github/workflows/ci.yml). The private-terms check reads a local, never-committed list
 # of regular expressions from .git/info/private-terms, one per line.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -96,6 +97,23 @@ check_fixture() {
   fixture=examples/alerts/gitops/monitoring
   if [ "$($build "$fixture" | grep -c '^kind: PrometheusRule$')" = 2 ]; then pass "$fixture builds two PrometheusRules"
   else bad "$fixture does not build two PrometheusRules"; fi
+}
+
+check_promtool() {
+  echo "Rendered alert rules"
+  if ! command -v promtool >/dev/null || ! command -v go >/dev/null; then warn "promtool or go not installed"; return; fi
+  tmp=$(mktemp -d)
+  local env ok=1
+  go build -o "$tmp/configupdater" ./cmd/configupdater || { bad "go build failed"; return; }
+  cp -R examples/alerts/gitops "$tmp/gitops"
+  for env in dev prod; do
+    "$tmp/configupdater" render-alerts --config "examples/alerts/configupdater-$env.yaml" --gitops "$tmp/gitops" \
+      --rule-file "$tmp/rules-$env.yaml" examples/alerts/alert-rules.yaml >/dev/null &&
+      promtool check rules --lint-fatal "$tmp/rules-$env.yaml" >/dev/null || ok=0
+  done
+  if [ "$ok" = 1 ]; then pass "promtool accepts examples/alerts rendered for dev and prod"
+  else bad "promtool rejects examples/alerts as rendered (see hack/verify.sh check_promtool)"; fi
+  rm -rf "$tmp"
 }
 
 check_scripts() {
@@ -235,7 +253,7 @@ check_private_terms() {
 }
 
 checks=("$@")
-[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml actions fixture scripts pins diagrams architecture prose agents private-terms)
+[ ${#checks[@]} -eq 0 ] && checks=(go lint secrets yaml actions fixture promtool scripts pins diagrams architecture prose agents private-terms)
 for check in "${checks[@]}"; do
   case $check in
     go) check_go ;;
@@ -244,6 +262,7 @@ for check in "${checks[@]}"; do
     yaml) check_yaml ;;
     actions) check_actions ;;
     fixture) check_fixture ;;
+    promtool) check_promtool ;;
     scripts) check_scripts ;;
     pins) check_pins ;;
     diagrams) check_diagrams ;;
