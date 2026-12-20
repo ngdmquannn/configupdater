@@ -172,6 +172,40 @@ The [e2e test](#how-its-tested) checks this setup against the versions listed in
 
 A sync that fails keeps the revision it started with, and a newer `MOVING_TAG` doesn't take over until that operation ends. Argo CD 3.6.3 behaves this way. End the running operation with `argocd app terminate-op shop-api-dev`. Set `syncPolicy.retry.limit`, as in the Application above, so a failed operation ends by itself. Then alert on sync failures in Argo CD: the CI job succeeded, so its log won't show them.
 
+## Run Jobs and CronJobs with Argo CD
+
+When the ConfigUpdater selects a Job or a CronJob, a new flag value reaches it through the same artifact. A Job's pod template is immutable, though, so Argo CD has to delete the Job and create it again. ConfigUpdater doesn't add anything to the base manifest for this: the platform team sets the sync option on each Job it selects.
+
+This is what Argo CD 3.6.3 did on Kubernetes 1.35, with automated sync, self-heal and `retry.limit: 2`, when the AppConfig changed a selected Job's args:
+
+| The Job has | What Argo CD does |
+|---|---|
+| No sync option | The sync fails with `spec.template: ... field is immutable`. The app shows `OutOfSync` with a `SyncError` but stays Healthy, and the Job keeps its old args. |
+| `argocd.argoproj.io/sync-options: Force=true` | Deletes and re-creates the Job, which runs with the new args. A sync without a change leaves the finished Job alone. |
+| `Replace=true` | Every sync fails, because the Job controller's selector and labels are missing from the replacement. |
+| `Force=true,Replace=true` | Re-creates and re-runs the Job on every sync, with or without a change. |
+| `argocd.argoproj.io/hook: Sync` and `hook-delete-policy: BeforeHookCreation` | Nothing, until another resource changes. See the warning below. |
+| `ttlSecondsAfterFinished` | The TTL deletes the finished Job, the app goes `OutOfSync`, and self-heal creates it again. The Job keeps re-running; in the test, about every 30 seconds. |
+
+Use `Force=true` without `ttlSecondsAfterFinished`:
+
+```yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  annotations:
+    argocd.argoproj.io/sync-options: Force=true
+```
+
+> **Warning**: Argo CD doesn't diff hook Jobs. When the AppConfig changes only a hook Job's args, the app stays `Synced` and Healthy, and no sync runs. The Job keeps running its old args, and nothing tells you. The new args apply only at the next sync that changes a tracked resource, or at a manual sync.
+
+With `Force=true`, every AppConfig change that reaches the Job's container re-runs it. If the Job is still running, Argo CD stops it first. For a migration Job, that means a new flag value runs the migration again, so select a Job only when that's what you want.
+
+A CronJob needs no sync option. Argo CD applies the new args to its `jobTemplate`, and the next Job it creates runs with them. A Job that's already running keeps its old args.
+
+Flux wasn't tested. Its `kustomize.toolkit.fluxcd.io/force: Enabled` annotation should behave like `Force=true`, but check it on your cluster first.
+
 ## Read the job log
 
 The job log is the only place a run reports anything. This log comes from running both scripts on the [sharded-server example](../examples/sharded-server/), with the stand-in registry from `test/ci-scripts`, so the digests are left out. The second line comes from `configupdater version`, so the log shows which build checked the file. A configuration that passes:
@@ -258,13 +292,15 @@ The OCI flavor also gives up two goals of the proposal: Git no longer records wh
 
 ## How it's tested
 
-[`hack/e2e/kind.sh`](../hack/e2e/kind.sh) runs both scripts against Argo CD on a local kind cluster with a plain-HTTP registry. It publishes `test/e2e/gitops` as an OCI artifact and syncs it with an Application like the one above. After each case, it checks the Deployment and its newest pod:
+[`hack/e2e/kind.sh`](../hack/e2e/kind.sh) runs both scripts against Argo CD on a local kind cluster with a plain-HTTP registry. It publishes `test/e2e/gitops` as an OCI artifact and syncs it with an Application like the one above. The tree holds a Deployment, a Job with `Force=true` and a CronJob, all running container `app`. After each case, it checks the Deployment and its newest pod:
 
 - **`publish`** and **`update`**: v1, then v2, roll out, and the published tree has no `.git` and passes `render --check`
 - **`denied`**: a flag the policy denies makes `render-newest.sh` exit 1 and leaves the checkout as it was; no tag changes, and after a hard refresh the pods keep their arguments
 - **`unchanged`**: a second run pushes nothing
 - **`ordering`**: seqs 9, 10 and a late 3 render 10, and a job that rendered 3 doesn't move `dev`
 - **`tie`**: two tags with seq 11 are rejected, and seq 12 rolls forward
+- **`job`**: an AppConfig that changes the args makes Argo CD re-create the Job under a new uid, and its log shows the new args; a sync without a change keeps the same Job
+- **`cronjob`**: the CronJob's template gets the new args, and a Job started from it with `kubectl create job --from` logs them
 
 After cleanup, the run fails unless every object it created is gone and every other Application, AppProject and namespace name is as it was before setup.
 

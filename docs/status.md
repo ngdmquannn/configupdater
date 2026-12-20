@@ -30,11 +30,18 @@ These are on `develop` and ship in the next release:
 - **Release changelog**: comes from `git log`, so it needs no token. It leaves out merge, docs, chore, test, ci and style commits and groups the rest into security fixes, features, bug fixes and other changes ([#33](https://github.com/ngdmquannn/configupdater/issues/33)).
 - **Release dry run**: also runs `goreleaser check`, checks the line the snapshot binary prints, and renders and checks the changelog.
 
+## Done for v0.1.2
+
+These are on `develop` and ship in v0.1.2:
+
+- **Jobs and CronJobs**: `targets[].workloads[].kind` accepts `Job` and `CronJob` ([#9](https://github.com/ngdmquannn/configupdater/issues/9), [decision 0003](decisions/0003-job-and-cronjob-workloads.md)). [render.md](render.md#select-jobs-and-cronjobs) shows the selection, and [ci.md](ci.md#run-jobs-and-cronjobs-with-argo-cd) lists what each Argo CD sync option does to a changed Job. Only Argo CD 3.6.3 was tested; Flux is unverified.
+- **End-to-end test**: `hack/e2e/kind.sh` now passes eight cases, adding `job` and `cronjob`. The Job and CronJob run `public.ecr.aws/docker/library/redis:8.10.1-alpine` with `imagePullPolicy: Never`, so the image must already be on the node. The script never pulls it; [CONTRIBUTING](../CONTRIBUTING.md#running-the-e2e-test) has the load command.
+
 ## Next
 
 1. Ship [v0.1.x](https://github.com/ngdmquannn/configupdater/milestone/3) patches:
-   - [#9](https://github.com/ngdmquannn/configupdater/issues/9): Jobs and CronJobs, `configKey`, a problem for AppConfig keys no target selects, and a typed flag schema checked by `render --schema`, each needing a decision record
-   - [#5](https://github.com/ngdmquannn/configupdater/issues/5): a command that checks rendered manifests against the flag schema
+   - [#9](https://github.com/ngdmquannn/configupdater/issues/9): `configKey`, a problem for AppConfig keys no target selects, and a typed flag schema checked by `render --schema`, each needing a decision record
+   - [#5](https://github.com/ngdmquannn/configupdater/issues/5): a command that checks rendered manifests against the flag schema; decision 0003 names it as the place to revisit warnings about how a selected Job will sync
 2. Build the controller in [v0.2.0](https://github.com/ngdmquannn/configupdater/milestone/1): the registry client, `Direct` write-back, the container image, `install.yaml` and install docs. It replaces the CI scripts.
 
 After that, [v0.3.0](https://github.com/ngdmquannn/configupdater/milestone/4) adds merge requests from the controller, the Helm chart and integration docs. [Later](https://github.com/ngdmquannn/configupdater/milestone/5) holds what bigger adopters need: configuration files mounted into the pod ([#3](https://github.com/ngdmquannn/configupdater/issues/3)) and structural changes such as a new shard ([#4](https://github.com/ngdmquannn/configupdater/issues/4)).
