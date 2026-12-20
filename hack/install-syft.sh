@@ -21,7 +21,7 @@ archive="syft_${SYFT_VERSION}_linux_amd64.tar.gz"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-curl -fsSL -o "$tmp/$archive" "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/${archive}"
+curl -fsSL --retry 3 --proto '=https' --tlsv1.2 -o "$tmp/$archive" "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/${archive}"
 (cd "$tmp" && echo "${SYFT_SHA256}  ${archive}" | sha256sum -c -)
 mkdir -p "$dest"
 tar -xzf "$tmp/$archive" -C "$dest" syft

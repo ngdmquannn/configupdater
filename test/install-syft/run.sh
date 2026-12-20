@@ -10,16 +10,19 @@ set -u
 export LC_ALL=C
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 script=$root/hack/install-syft.sh
-t=$(mktemp -d)
+t=$(mktemp -d) || exit 1
 trap 'rm -rf "$t"' EXIT
 failed=0 n=0
 
+# A missing tool would make the script fail for the wrong reason, so stop.
+for tool in sha256sum tar; do
+  command -v "$tool" >/dev/null || { echo "test/install-syft: $tool not installed"; exit 1; }
+done
 # PATH holds only these tools and the stubs, so nothing reaches the network.
-mkdir "$t/bin" "$t/stub"
-for tool in sh tar gzip mkdir mktemp rm cat; do
+mkdir "$t/bin" "$t/stub" || exit 1
+for tool in sh tar gzip mkdir mktemp rm cat sha256sum; do
   if command -v "$tool" >/dev/null; then ln -s "$(command -v "$tool")" "$t/bin/$tool"; fi
 done
-ln -s "$(command -v sha256sum)" "$t/bin/sha256sum"
 # The stub curl logs its arguments and writes $STUB_ARCHIVE where the real
 # one would: to the path after -o, or with -O to the working directory.
 cat >"$t/bin/curl" <<'EOF'
@@ -29,6 +32,7 @@ remote="" url=""
 while [ $# -gt 0 ]; do
   case $1 in
     -o) cat "$STUB_ARCHIVE" >"$2"; shift ;;
+    --retry | --proto) shift ;;
     --*) ;;
     -*O*) remote=1 ;;
     *://*) url=$1 ;;
@@ -74,10 +78,16 @@ empty "$tmp" "TMPDIR"
 grep -qx "$sha  syft_${version}_linux_amd64.tar.gz" "$STUB_LOG" || bad "sha256sum didn't check the pinned SHA-256"
 grep -q "https://github.com/anchore/syft/releases/download/v${version}/syft_${version}_linux_amd64.tar.gz" "$STUB_LOG" ||
   bad "curl didn't fetch the pinned release"
+for flag in "--proto =https" --tlsv1.2 "--retry 3"; do
+  grep -q -- "^curl .*$flag" "$STUB_LOG" || bad "curl ran without $flag"
+done
 
 name="rejects an archive with the wrong SHA-256"
 run "" "$t/junk.tar.gz" "$t/dest-2"
-[ "$rc" != 0 ] || bad "exit status 0, want a failure"
+# Exit status 1 and FAILED come from sha256sum -c; a missing tool or a
+# broken stub fails differently.
+[ "$rc" = 1 ] || bad "exit status $rc, want 1"
+case $out in *FAILED*) ;; *) bad "output lacks sha256sum's FAILED" ;; esac
 [ ! -e "$dest/syft" ] || bad "syft installed from a bad archive"
 empty "$work" "the working directory"
 empty "$tmp" "TMPDIR"
