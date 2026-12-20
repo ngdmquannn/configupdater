@@ -95,6 +95,9 @@ func (a *Alerts) problems(env string) []string {
 		add("path must be relative and must not contain ..")
 	case strings.ContainsAny(a.Path, globMetaRune):
 		add("path must not be a glob")
+	case path.Clean(a.Path) != a.Path:
+		// render-alerts compares it with the directory it finds.
+		add("path %q must be written as %q", a.Path, path.Clean(a.Path))
 	}
 	for what, name := range map[string]string{"namespace": a.Namespace, "rule.namespace": a.Rule.Namespace} {
 		if err := names.Label("spec.alerts."+what, name); err != nil {
