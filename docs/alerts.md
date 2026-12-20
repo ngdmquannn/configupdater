@@ -118,7 +118,7 @@ A rule can still read other namespaces on purpose. A rule on gateway metrics tha
 - **Recording rules**: `record` starts with `spec.alerts.recordPrefix`, such as `api:`, and isn't `ALERTS` or `ALERTS_FOR_STATE`. A recording rule then can't write another team's series or Prometheus's own.
 - **Labels**: `__*`, `namespace`, `alertname`, `configupdater_*` and every label the platform sets are reserved. Any other name must match `spec.alerts.labels.allow` and not `spec.alerts.labels.deny`; `severity` on an alert needs no allow entry. Values can't contain `{{`. Routing keys on these labels, so a rule can't pick its own route.
 - **Expressions**: parentheses, brackets and braces balance outside strings and comments, so `up) or (vector(1)` can't close the wrap. A `__name__` matcher must be `=` with a string. Ranges and subquery ranges are at most `spec.alerts.maxRange`, a subquery names a resolution of at least `1m` (`[1h:5m]`, not `[1h:]`), and subqueries don't nest. These bound what one evaluation reads on the shared Prometheus.
-- **Annotations**: Prometheus expands them on every evaluation with its own access. Prints of one value, such as `{{ $labels.pod }}` or `{{ $value | humanize }}`, and `if` and `with` on such values are allowed. `query`, `tmpl`, `range`, variables, `define`, `template` and `block` aren't. Printing a whole map such as `$labels` isn't either, and `printf` widths and precisions are short. An annotation can't expand to more than 64 KiB while every label value is at most 1 KiB.
+- **Annotations**: Prometheus expands them on every evaluation with its own access, so they may only print. Print one value at a time, such as `{{ $labels.pod }}` or `{{ $value | humanize }}`, and use `if` or `with` on one value, such as `{{ if gt $value 1.5 }}`. Rejected: the functions `query`, `tmpl` and `slice`; `range`, variables, `define`, `template` and `block`; printing a map such as `$labels` or `.`; `and`, `or` and `index` inside `if` and `with`; numbers other than plain decimals such as `0.95`; `printf` widths and precisions over two digits, float precisions over one digit, `%c`, `%U`, `%#x` and `%#X`. With label values of at most 1 KiB, an annotation that passes expands to at most 64 KiB; the check rejects any whose estimate exceeds 48 KiB.
 - **Characters**: no invisible or formatting characters, line or paragraph separators, or control characters other than newline and tab in expressions and annotations.
 - **Limits**: 64 KiB per file, 32 groups, 128 rules, 4 KiB per expression, 1 KiB per label or annotation value, 16 labels and 16 annotations per rule, 256 KiB of output.
 
@@ -301,7 +301,13 @@ Each line below is a message `render-alerts` prints, with what to change:
 | `annotation runbook: function "query" not defined` | Annotations can't run queries; record the value or link to a dashboard. |
 | `annotation summary: range is not allowed` | Print the labels you need one by one. |
 | `annotation summary: $labels holds every label or the whole alert; print one label, such as $labels.pod` | Print one label. |
-| `annotation description: can expand to more than 64 KiB with 1 KiB label values; print fewer labels or escape less` | Print fewer values, or use one escaping function per value. |
+| `annotation description: can expand to more than 48 KiB with 1 KiB label values; print fewer labels or escape less` | Print fewer values, or escape fewer of them. |
+| `annotation summary: function "slice" not defined` | Print the whole label value. |
+| `annotation a5: . holds every label or the whole alert; print one label, such as $labels.pod` | Print one label. |
+| `annotation a4: if and with may not call and; it doesn't return a string or a number` | Test one value per `if`, and nest them. |
+| `annotation a1: number 1e9 must be a plain decimal such as 0.95, with at most 12 digits before the point and 3 after` | Write the number out, such as `1000000000`. |
+| `annotation a2: printf %c and %U are not allowed; they can print any character` | Print the value with `%s` or `%d`. |
+| `annotation a6: printf float precision is limited to one digit` | Use a precision such as `%.2f`. |
 | `line 2: YAML anchors and aliases are not allowed` | Write the YAML out in full. |
 | `line 4: unknown field limit` | Remove it; `spec.alerts.limit` sets each group's `limit`. |
 | `file has no rules` | Add a rule. To remove every alert, ask the platform team to remove `spec.alerts`. |
