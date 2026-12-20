@@ -45,26 +45,47 @@ cat >"$t/stub/sha256sum" <<'EOF'
 #!/bin/sh
 cat >>"$STUB_LOG"
 EOF
-chmod +x "$t/bin/curl" "$t/bin/uname" "$t/stub/sha256sum"
+# The stub git logs its arguments and stands in for a fetch of the rules:
+# checkout copies $STUB_TREE into the repository and rev-parse prints
+# $STUB_COMMIT, the commit the "fetch" got.
+cat >"$t/bin/git" <<'EOF'
+#!/bin/sh
+echo "git $*" >>"$STUB_LOG"
+dir=.
+while [ $# -gt 0 ]; do
+  case $1 in
+    -C) dir=$2; shift 2 ;;
+    -c) shift 2 ;;
+    *) break ;;
+  esac
+done
+case $1 in
+  init) for a; do last=$a; done; mkdir -p "$last" ;;
+  fetch) ;;
+  checkout) cp -R "$STUB_TREE/." "$dir/" ;;
+  rev-parse) echo "$STUB_COMMIT" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$t/bin/curl" "$t/bin/uname" "$t/bin/git" "$t/stub/sha256sum"
 
 pin() { sed -n "s/^$1=//p" "$script"; }
 commit=$(pin OPENGREP_RULES_COMMIT)
 
 # Stand-ins for the releases: a tar.gz holding the binary for trivy and
-# grype, the bare binary for opengrep, and a GitHub source tarball for the
-# rules with one ruleset the script must extract and one it must leave out.
+# grype, the bare binary for opengrep, and a tree for the rules with one
+# ruleset the script must copy and one it must leave out.
 mkdir "$t/src" && printf '#!/bin/sh\necho scanner\n' >"$t/src/bin" && chmod +x "$t/src/bin"
 for tool in trivy grype; do
   mkdir "$t/src/$tool" && cp "$t/src/bin" "$t/src/$tool/$tool"
   tar -czf "$t/$tool.tar.gz" -C "$t/src/$tool" "$tool"
 done
 cp "$t/src/bin" "$t/opengrep.bin"
-rules=$t/src/rules/opengrep-rules-$commit
+export STUB_TREE="$t/src/rules"
 for r in $(pin OPENGREP_RULESETS | tr -d '"') python; do
-  mkdir -p "$rules/$r/sub" && echo 'rules: []' >"$rules/$r/sub/rule.yaml"
+  mkdir -p "$STUB_TREE/$r/sub" && echo 'rules: []' >"$STUB_TREE/$r/sub/rule.yaml"
 done
-echo 'rules: []' >"$rules/go/sub/rule.test.yaml"
-tar -czf "$t/opengrep-rules.tar.gz" -C "$t/src/rules" "opengrep-rules-$commit"
+echo 'rules: []' >"$STUB_TREE/go/sub/rule.test.yaml"
 echo 'not an archive' >"$t/junk"
 
 # run PATH_PREFIX FILE OS ARCH ARGS... runs the script from the empty $work.
@@ -111,15 +132,28 @@ installs opengrep "$t/opengrep.bin" Linux x86_64 OPENGREP_SHA256_linux_amd64 ope
 installs opengrep "$t/opengrep.bin" Darwin arm64 OPENGREP_SHA256_darwin_arm64 opengrep_osx_arm64 "$u"
 
 name="installs the opengrep rulesets the workflows run, without the tests"
-run "$t/stub:" "$t/opengrep-rules.tar.gz" Linux x86_64 opengrep-rules "$t/dest-$((n + 1))"
+export STUB_COMMIT="$commit"
+run "$t/stub:" "$t/junk" Linux x86_64 opengrep-rules "$t/dest-$((n + 1))"
 [ "$rc" = 0 ] || bad "exit status $rc, want 0"
 for r in $(pin OPENGREP_RULESETS | tr -d '"'); do
   [ -f "$dest/opengrep-rules/$r/sub/rule.yaml" ] || bad "no $r ruleset"
 done
-[ ! -e "$dest/opengrep-rules/go/sub/rule.test.yaml" ] || bad "extracted a rule test"
-[ ! -e "$dest/opengrep-rules/python" ] || bad "extracted a ruleset the workflows don't run"
-fetched "$(pin OPENGREP_RULES_SHA256)" "opengrep-rules-$commit.tar.gz" \
-  "https://github.com/opengrep/opengrep-rules/archive/$commit.tar.gz"
+[ ! -e "$dest/opengrep-rules/go/sub/rule.test.yaml" ] || bad "copied a rule test"
+[ ! -e "$dest/opengrep-rules/python" ] || bad "copied a ruleset the workflows don't run"
+grep -q "^git -c protocol.allow=never -c protocol.https.allow=always .*fetch -q --depth 1 https://github.com/opengrep/opengrep-rules $commit\$" "$STUB_LOG" ||
+  bad "git didn't fetch the pinned commit over HTTPS only"
+! grep -q '^curl' "$STUB_LOG" || bad "downloaded with curl"
+empty "$work" "the working directory"
+empty "$tmp" "TMPDIR"
+
+name="rejects rules from another commit"
+export STUB_COMMIT=0000000000000000000000000000000000000000
+run "$t/stub:" "$t/junk" Linux x86_64 opengrep-rules "$t/dest-$((n + 1))"
+[ "$rc" = 1 ] || bad "exit status $rc, want 1"
+case $out in *"got commit $STUB_COMMIT"*) ;; *) bad "output doesn't name the commit it got" ;; esac
+[ ! -e "$dest/opengrep-rules" ] || bad "installed rules from another commit"
+empty "$work" "the working directory"
+empty "$tmp" "TMPDIR"
 
 name="rejects a download with the wrong SHA-256"
 run "" "$t/junk" Linux x86_64 trivy "$t/dest-$((n + 1))"

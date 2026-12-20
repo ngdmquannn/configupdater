@@ -10,8 +10,9 @@
 #   opengrep-rules  DEST/opengrep-rules, the rulesets the Opengrep job runs
 #
 # Every download is pinned and checked by SHA-256, like hack/install-syft.sh,
-# and goes to a temporary directory, never the working directory. Linux amd64
-# for the runners, macOS arm64 to run the scans locally.
+# and the rules by their Git commit. Downloads go to a temporary directory,
+# never the working directory. Linux amd64 for the runners, macOS arm64 to
+# run the scans locally.
 #
 # Dependabot can't bump these pins, so bump them by hand. Pick a release at
 # least seven days old, like the Dependabot cooldown, and check the vendor's
@@ -41,10 +42,9 @@ GRYPE_SHA256_darwin_arm64=8bbb3c01695d1e954875cf9f7403c5d3cdb652caf763867955fad5
 OPENGREP_VERSION=2.1.0
 OPENGREP_SHA256_linux_amd64=d6a68a84c01a3d8ee933f60847decf1b4d0fd7791a26833b32b95922baf28974
 OPENGREP_SHA256_darwin_arm64=0beb60121c3f1702c0aee34c0a7ca02599902f16676f54e4a95f317838f19bdd
-# The opengrep-rules repository is archived, so this commit is its last. The
-# SHA-256 is of the tarball GitHub generates for the commit.
+# The opengrep-rules repository is archived, so this commit is its last.
+# Git fetches it by its ID, not a tarball GitHub generates and may change.
 OPENGREP_RULES_COMMIT=f1d2b562b414783763fd02a6ed2736eaed622efa
-OPENGREP_RULES_SHA256=9a5f1cd5c625418cc1c776120123e2d4371df9bb66e099426b17c3488e13619d
 # The rulesets that match the repository: Go, the Dockerfile, Kubernetes
 # YAML, the workflows, shell scripts and secrets.
 OPENGREP_RULESETS="go dockerfile yaml/kubernetes yaml/github-actions bash generic/secrets"
@@ -74,30 +74,43 @@ case $tool/$platform in
   grype/darwin_arm64) file=grype_${GRYPE_VERSION}_darwin_arm64.tar.gz sha=$GRYPE_SHA256_darwin_arm64 ;;
   opengrep/linux_amd64) file=opengrep_linux_x86 sha=$OPENGREP_SHA256_linux_amd64 ;;
   opengrep/darwin_arm64) file=opengrep_osx_arm64 sha=$OPENGREP_SHA256_darwin_arm64 ;;
-  opengrep-rules/*) file=opengrep-rules-$OPENGREP_RULES_COMMIT.tar.gz sha=$OPENGREP_RULES_SHA256 ;;
 esac
 case $tool in
   trivy) url=https://github.com/aquasecurity/trivy/releases/download/v$TRIVY_VERSION/$file ;;
   grype) url=https://github.com/anchore/grype/releases/download/v$GRYPE_VERSION/$file ;;
   opengrep) url=https://github.com/opengrep/opengrep/releases/download/v$OPENGREP_VERSION/$file ;;
-  opengrep-rules) url=https://github.com/opengrep/opengrep-rules/archive/$OPENGREP_RULES_COMMIT.tar.gz ;;
 esac
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$dest"
+
+if [ "$tool" = opengrep-rules ]; then
+  # HTTPS only, then check that the checkout is the pinned commit.
+  repo=$tmp/rules
+  git init -q "$repo"
+  git -c protocol.allow=never -c protocol.https.allow=always -C "$repo" \
+    fetch -q --depth 1 https://github.com/opengrep/opengrep-rules "$OPENGREP_RULES_COMMIT"
+  git -C "$repo" checkout -q --detach FETCH_HEAD
+  got=$(git -C "$repo" rev-parse HEAD)
+  if [ "$got" != "$OPENGREP_RULES_COMMIT" ]; then
+    echo "install-scanner.sh: got commit $got, want $OPENGREP_RULES_COMMIT" >&2
+    exit 1
+  fi
+  # Only the rulesets above, without the rule tests: opengrep would load
+  # a .test.yaml target as a rule file.
+  set --
+  for r in $OPENGREP_RULESETS; do set -- "$@" "$r"; done
+  rm -rf "$dest/opengrep-rules"
+  mkdir "$dest/opengrep-rules"
+  tar -cf "$tmp/rules.tar" -C "$repo" --exclude="*.test.*" "$@"
+  tar -xf "$tmp/rules.tar" -C "$dest/opengrep-rules"
+  exit 0
+fi
+
 curl -fsSL --retry 3 --proto '=https' --tlsv1.2 -o "$tmp/$file" "$url"
 (cd "$tmp" && echo "${sha}  ${file}" | sha256sum -c -)
-mkdir -p "$dest"
 case $tool in
   trivy | grype) tar -xzf "$tmp/$file" -C "$dest" "$tool" ;;
   opengrep) cp "$tmp/$file" "$dest/opengrep" && chmod 0755 "$dest/opengrep" ;;
-  opengrep-rules)
-    # Only the rulesets above, without the rule tests: opengrep would load
-    # a .test.yaml target as a rule file.
-    set --
-    for r in $OPENGREP_RULESETS; do set -- "$@" "opengrep-rules-$OPENGREP_RULES_COMMIT/$r"; done
-    rm -rf "$dest/opengrep-rules"
-    mkdir "$dest/opengrep-rules"
-    tar -xzf "$tmp/$file" -C "$dest/opengrep-rules" --strip-components=1 --exclude='*.test.*' "$@"
-    ;;
 esac
