@@ -4,11 +4,11 @@ This page is the handoff point between work sessions. Update it in the same comm
 
 ## Current phase
 
-[v0.1.0](https://github.com/ngdmquannn/configupdater/releases/tag/v0.1.0) was released on 2026-12-20. It's render in CI, with no controller. A CI job runs `lint` and `render`, then publishes the GitOps tree as an OCI artifact or a merge request. Argo CD syncs the result. [Decision 0002](decisions/0002-render-in-ci.md) explains the trade-offs. The release has archives for Linux and macOS on amd64 and arm64, each with an SBOM. Its `checksums.txt` is signed keyless with cosign, and the checks in [lint.md](lint.md#verify-a-release-download) pass on it. The current milestone is [v0.1.x](https://github.com/ngdmquannn/configupdater/milestone/3).
+[v0.1.0](https://github.com/ngdmquannn/configupdater/releases/tag/v0.1.0) was released on 2026-12-20. It's render in CI, with no controller. A CI job runs `lint` and `render`, then publishes the GitOps tree as an OCI artifact or a merge request. Argo CD syncs the result. [Decision 0002](decisions/0002-render-in-ci.md) explains the trade-offs. The release has archives for Linux and macOS on amd64 and arm64, each with an SBOM. Its `checksums.txt` is signed keyless with cosign, and the checks in [Verify a release download](lint.md#verify-a-release-download) pass on it. The current milestone is [v0.1.x](https://github.com/ngdmquannn/configupdater/milestone/3).
 
 ## Shipped in v0.1.0
 
-These have merged into `main`:
+These shipped in the v0.1.0 release:
 
 - **Lint**: `configupdater lint` checks an `app-config.yaml` in the application pipeline ([lint.md](lint.md)).
 - **Render**: `configupdater render` writes the `app-config/` Component into a GitOps checkout ([render.md](render.md)).
@@ -18,15 +18,15 @@ These have merged into `main`:
 - **End-to-end test**: `hack/e2e/kind.sh` passes all six cases (`publish`, `update`, `denied`, `unchanged`, `ordering`, `tie`) against Argo CD 3.6.3 on Kubernetes 1.35. It covers the OCI target only.
 - **Decision 0002**: [ship render in CI before the controller](decisions/0002-render-in-ci.md).
 - **Architecture page**: [architecture.md](architecture.md), which `hack/verify.sh architecture` keeps in step with the packages.
-- **CI and security scanning**: tests, golangci-lint, CodeQL, govulncheck, dependency review, gitleaks and Scorecard. The release workflow builds archives with SBOMs, SHA-256 checksums and a cosign signature.
+- **CI and security scanning**: tests, golangci-lint, CodeQL, govulncheck, dependency review, gitleaks and Scorecard.
 - **CI guide**: [ci.md](ci.md) sets up the render job, points Argo CD at the artifact and reads the job log.
-- **Release dry run**: a CI job runs the release steps on every pull request, with goreleaser in snapshot mode. It fails if a step leaves a file in the checkout. That broke the first `v0.1.0` tag run, which published nothing ([#30](https://github.com/ngdmquannn/configupdater/pull/30)). It's a required check on `main` and `release`.
+- **Release dry run**: a CI job runs the release steps on every pull request, with goreleaser in snapshot mode. It fails if a step leaves a file in the checkout. A file the syft download left in the checkout broke the first `v0.1.0` tag run, which published nothing. [#30](https://github.com/ngdmquannn/configupdater/pull/30) fixed it and added this job, now a required check on `main` and `release`.
 
 ## Next
 
 1. Ship [v0.1.x](https://github.com/ngdmquannn/configupdater/milestone/3) patches:
-   - [#9](https://github.com/ngdmquannn/configupdater/issues/9): Jobs and CronJobs, `configKey` and a typed flag schema, each needing a decision record
-   - [#5](https://github.com/ngdmquannn/configupdater/issues/5): a flag schema check on rendered manifests, opt-in with `render --schema`
+   - [#9](https://github.com/ngdmquannn/configupdater/issues/9): Jobs and CronJobs, `configKey`, a problem for AppConfig keys no target selects, and a typed flag schema checked by `render --schema`, each needing a decision record
+   - [#5](https://github.com/ngdmquannn/configupdater/issues/5): a command that checks rendered manifests against the flag schema
    - [#33](https://github.com/ngdmquannn/configupdater/issues/33): a `version` command and a release changelog grouped by commit type
 2. Build the controller in [v0.2.0](https://github.com/ngdmquannn/configupdater/milestone/1): the registry client, `Direct` write-back, the container image, `install.yaml` and install docs. It replaces the CI scripts.
 
