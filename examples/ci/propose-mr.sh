@@ -36,12 +36,22 @@
 # set, a credential helper reads it from the environment, so the token never
 # shows up in a URL or an argument list. Serialize jobs per environment.
 #
-# Exit status: 0 proposed or nothing to propose, 1 HEAD isn't on
-# PUBLISH_BRANCH or a change outside the allowed files, 2 a usage or Git
-# error.
+# AUTO_MERGE=1, for alerts only, asks GitLab to merge once the merge
+# request's pipeline succeeds (decision 0005); with config it exits 2.
+# Before pushing, it reads the GitOps project from the GitLab API,
+# CI_API_V4_URL/projects/GITOPS_PROJECT_ID, with GITOPS_API_TOKEN (scope
+# read_api) in a header file, and exits 1 unless "Pipelines must succeed"
+# is on and "Skipped pipelines are considered successful" is off.
+# AUTO_MERGE_OPTION names the push option:
+# merge_request.merge_when_pipeline_succeeds by default; newer GitLab also
+# accepts merge_request.auto_merge.
 #
-# Needs git, sed, sort and mktemp. See decision 0002; the controller
-# replaces this script.
+# Exit status: 0 proposed or nothing to propose, 1 HEAD isn't on
+# PUBLISH_BRANCH, a change outside the allowed files or a project that may
+# merge without a passing pipeline, 2 a usage, Git or API error.
+#
+# Needs git, sed, sort and mktemp, and for AUTO_MERGE curl and tr. See
+# decision 0002; the controller replaces this script.
 set -eu
 export LC_ALL=C
 
@@ -67,7 +77,25 @@ case $kind in
     ;;
   *) err "KIND must be config or alerts"; exit 2 ;;
 esac
-for t in git sed sort mktemp; do
+tools="git sed sort mktemp"
+case ${AUTO_MERGE-} in
+  "") auto=0 ;;
+  1)
+    auto=1 tools="$tools curl tr"
+    [ "$kind" = alerts ] || { err "AUTO_MERGE is for alerts only; a person merges every config merge request"; exit 2; }
+    option=${AUTO_MERGE_OPTION:-merge_request.merge_when_pipeline_succeeds}
+    case $option in merge_request.merge_when_pipeline_succeeds | merge_request.auto_merge) ;;
+      *) err "AUTO_MERGE_OPTION must be merge_request.merge_when_pipeline_succeeds or merge_request.auto_merge"; exit 2 ;;
+    esac
+    case ${CI_API_V4_URL-} in https://*[!A-Za-z0-9._:/-]* | https://) err "CI_API_V4_URL must be an https URL"; exit 2 ;;
+      https://*) ;; *) err "AUTO_MERGE needs CI_API_V4_URL, an https URL"; exit 2 ;;
+    esac
+    case ${GITOPS_PROJECT_ID-} in '' | *[!0-9]*) err "AUTO_MERGE needs GITOPS_PROJECT_ID, the numeric ID of the GitOps project"; exit 2 ;; esac
+    [ -n "${GITOPS_API_TOKEN-}" ] || { err "AUTO_MERGE needs GITOPS_API_TOKEN, a token with scope read_api"; exit 2; }
+    ;;
+  *) err "AUTO_MERGE must be 1 or unset"; exit 2 ;;
+esac
+for t in $tools; do
   command -v "$t" >/dev/null || { err "$t not found"; exit 2; }
 done
 [ -d "$gitops_dir" ] || { err "GITOPS_DIR $gitops_dir is not a directory"; exit 2; }
@@ -173,10 +201,27 @@ dirs=$(printf '%s' "$dirs" | sed -n 'H;${x;s/\n//g;p;}')
 desc=$(printf '%s: `%s:%s`\\nDigest: `%s`\\nGitOps commit: %s\\n\\nChanged directories:\\n%s' \
   "$label" "$source" "$tag" "$digest" "$head" "$dirs")
 
+if [ "$auto" = 1 ]; then
+  # The merge waits for a pipeline only if the project says so.
+  (umask 077 && printf 'PRIVATE-TOKEN: %s\n' "$GITOPS_API_TOKEN" >"$work/api-header")
+  curl -fsS --proto =https -H "@$work/api-header" "$CI_API_V4_URL/projects/$GITOPS_PROJECT_ID" >"$work/project" ||
+    { err "can't read the settings of project $GITOPS_PROJECT_ID from the GitLab API"; exit 2; }
+  # Split the JSON at every { and ,. A key then starts a line; a string
+  # can't, because a quote inside it is escaped. A missing or repeated key
+  # fails the check.
+  # shellcheck disable=SC2020 # both characters become a newline
+  setting() { tr '{,' '\n\n' <"$work/project" | sed -nE "s/^[[:space:]]*\"$1\"[[:space:]]*:[[:space:]]*([a-z]+).*/\\1/p"; }
+  if [ "$(setting only_allow_merge_if_pipeline_succeeds)" != true ] ||
+    [ "$(setting allow_merge_on_skipped_pipeline)" != false ]; then
+    err "AUTO_MERGE needs \"Pipelines must succeed\" on and \"Skipped pipelines are considered successful\" off in project $GITOPS_PROJECT_ID; nothing pushed"
+    exit 1
+  fi
+fi
 set -- push --quiet --force-with-lease="refs/heads/$branch:$prev" \
   -o merge_request.create -o merge_request.target="$target" \
   -o merge_request.title="$title" -o merge_request.description="$desc" \
   -o merge_request.remove_source_branch
+[ "$auto" = 0 ] || set -- "$@" -o "$option"
 if [ -n "${GITOPS_PUSH_TOKEN-}" ]; then
   # shellcheck disable=SC2016
   set -- -c credential.helper= \

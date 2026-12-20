@@ -14,10 +14,20 @@ failed=0 n=0
 
 # PATH holds only these tools, so a missing configupdater is really missing.
 mkdir "$t/bin" "$t/cu" "$t/home"
-for tool in sh sed sort diff mktemp cp find rm mkdir mv cat ls git; do
+for tool in sh sed sort diff mktemp cp find rm mkdir mv cat ls git tr awk; do
   ln -s "$(command -v "$tool")" "$t/bin/$tool"
 done
 cp "$root/test/ci-scripts/oras" "$t/bin/oras"
+# A stand-in for curl against the GitLab API: it logs the call and the
+# header file, and prints $STUB_REGISTRY/api.json.
+cat >"$t/bin/curl" <<'EOF'
+#!/bin/sh
+echo "curl $*" >>"$STUB_REGISTRY/log"
+for a in "$@"; do case $a in @*) echo "curl-header $(cat "${a#@}")" >>"$STUB_REGISTRY/log" ;; esac; done
+[ -f "$STUB_REGISTRY/api.json" ] || { echo "curl: (22) The requested URL returned error: 404" >&2; exit 22; }
+cat "$STUB_REGISTRY/api.json"
+EOF
+chmod +x "$t/bin/curl"
 cat >"$t/cu/configupdater" <<'EOF'
 #!/bin/sh
 echo "configupdater $*" >>"$STUB_REGISTRY/log"
@@ -554,6 +564,78 @@ propose alerts shop-api-prod release-7-abcdef0
 propose alerts shop-api-prod release-8-abcdef0
 want_rc 0
 want_out "already holds this tree; nothing pushed"
+no_log "push-option"
+
+# api SKIP_OK SUCCEEDS writes the project settings the curl stub returns.
+api() {
+  printf '{"id":42,"description":"x\\",\\"only_allow_merge_if_pipeline_succeeds\\":true","only_allow_merge_if_pipeline_succeeds":%s,\n"allow_merge_on_skipped_pipeline":%s,"name":"gitops"}' \
+    "$2" "$1" >"$STUB_REGISTRY/api.json"
+}
+export CI_API_V4_URL=https://git.example.com/api/v4 GITOPS_PROJECT_ID=42 GITOPS_API_TOKEN=api-secret
+
+start "AUTO_MERGE is for alert merge requests only"
+mr_checkout; rendered v1; api false true
+export AUTO_MERGE=1
+propose config shop-api-prod release-7-abcdef0
+unset AUTO_MERGE
+want_rc 2
+want_out "AUTO_MERGE"
+no_log "push-option"; no_log "curl"
+
+start "AUTO_MERGE=1 merges alerts once the pipeline succeeds"
+mr_checkout; rendered_alerts a1; api false true
+export AUTO_MERGE=1
+propose alerts shop-api-prod release-7-abcdef0
+unset AUTO_MERGE
+want_rc 0
+want_log "curl -fsS --proto =https -H @"
+want_log "curl-header PRIVATE-TOKEN: api-secret"
+want_log "push-option merge_request.merge_when_pipeline_succeeds"
+case $(cat "$STUB_REGISTRY/log") in *" https://git.example.com/api/v4/projects/42"*) ;; *) bad "no call to the project API" ;; esac
+case $(sed -n '/^curl /p' "$STUB_REGISTRY/log") in *api-secret*) bad "the token is in curl's arguments" ;; esac
+
+start "AUTO_MERGE_OPTION names the push option"
+mr_checkout; rendered_alerts a1; api false true
+export AUTO_MERGE=1 AUTO_MERGE_OPTION=merge_request.auto_merge
+propose alerts shop-api-prod release-7-abcdef0
+want_rc 0
+want_log "push-option merge_request.auto_merge"
+no_log "push-option merge_request.merge_when_pipeline_succeeds"
+export AUTO_MERGE_OPTION=merge_request.title=x
+propose alerts shop-api-prod release-8-abcdef0
+want_rc 2
+unset AUTO_MERGE AUTO_MERGE_OPTION
+
+start "AUTO_MERGE refuses a project where a merge can skip the pipeline"
+for settings in "false false" "true true" "true false"; do
+  mr_checkout; rendered_alerts a1
+  # shellcheck disable=SC2086
+  api $settings
+  : >"$STUB_REGISTRY/log"
+  export AUTO_MERGE=1
+  propose alerts shop-api-prod release-7-abcdef0
+  unset AUTO_MERGE
+  want_rc 1
+  want_out "Pipelines must succeed"
+  no_log "push-option"
+  [ -z "$(proposed configupdater-alerts/shop-api-prod)" ] || bad "a branch was pushed"
+  n=$((n + 1)); rm -rf "$g" "$g.origin"
+done
+
+start "AUTO_MERGE stops when the API can't be read"
+mr_checkout; rendered_alerts a1
+export AUTO_MERGE=1
+propose alerts shop-api-prod release-7-abcdef0
+unset AUTO_MERGE
+want_rc 2
+no_log "push-option"
+
+start "AUTO_MERGE accepts only 1"
+mr_checkout; rendered_alerts a1; api false true
+export AUTO_MERGE=yes
+propose alerts shop-api-prod release-7-abcdef0
+unset AUTO_MERGE
+want_rc 2
 no_log "push-option"
 
 start "propose rejects bad arguments"

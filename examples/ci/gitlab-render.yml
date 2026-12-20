@@ -33,6 +33,9 @@
 #                           merge request jobs; one variable per
 #                           environment scope: configupdater-prod and
 #                           configupdater-alerts-prod
+# GITOPS_API_TOKEN          only with AUTO_MERGE: a token with scope read_api
+#                           on this project; environment scope
+#                           configupdater-alerts-prod
 #
 # Set per job, below: ENV_PREFIX (tag prefix of the environment), CU_FILE
 # (ConfigUpdater file), PUBLISH_BRANCH (branch the job deploys or targets),
@@ -182,10 +185,18 @@ variables:
 
 # Propose the rendered app-alerts/ directories in a merge request from
 # configupdater-alerts/<name>. propose-mr.sh commits nothing else.
+#
+# AUTO_MERGE: "1" lets GitLab merge it once its pipeline, alerts-mr-check
+# included, succeeds (decision 0005). Set it only when configupdater-alerts/*
+# is protected for the bot user (Premium or Ultimate) and the bot may merge
+# into PUBLISH_BRANCH. propose-mr.sh refuses to push unless "Pipelines must
+# succeed" is on and "Skipped pipelines are considered successful" is off.
 .configupdater-alerts-merge-request:
   extends: .configupdater-branch
+  variables:
+    GITOPS_PROJECT_ID: $CI_PROJECT_ID
   before_script:
-    - apk add --no-cache git
+    - apk add --no-cache curl git
   script:
     - |
       PUSH_URL=$(printf '%s' "$CI_SERVER_URL" | sed 's,://,://oauth2@,')/$CI_PROJECT_PATH.git
@@ -232,3 +243,4 @@ configupdater-alerts-prod:
   variables:
     PUBLISH_BRANCH: main
     CU_NAME: shop-api-prod
+    # AUTO_MERGE: "1"
