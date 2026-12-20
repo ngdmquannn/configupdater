@@ -87,3 +87,25 @@ func TestCheckRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckQueryTemplate(t *testing.T) {
+	for text, ok := range map[string]bool{
+		"{{ $value | humanize }} in {{ $labels.namespace }}":      true,
+		`{{ with $labels.job }}{{ . | toUpper }}{{ end }}`:        true,
+		`{{ printf "%.2f" $value }} of {{ $externalLabels.env }}`: true,
+		`{{ query "up" }}`:                       false,
+		`{{query "up"}}`:                         false,
+		`{{- with query "x" }}{{ end }}`:         false,
+		`{{ ("}}"|len) | printf "up" | query }}`: false,
+		`{{ tmpl "x" . }}`:                       false,
+		`{{ call $value }}`:                      false,
+		`{{ $value`:                              false,
+	} {
+		f := &File{Groups: []Group{{Name: "g", Interval: "1m", Rules: []Rule{{Alert: "A", Expr: "up == 0",
+			Labels: map[string]string{"severity": "warning"}, Annotations: map[string]string{"summary": "s", "description": text}}}}}}
+		vs := Check(testSpec(), f)
+		if (len(vs) == 0) != ok {
+			t.Errorf("annotation %q: Check = %v, want ok %v", text, vs, ok)
+		}
+	}
+}
