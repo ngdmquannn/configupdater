@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 
 	"github.com/ngdmquannn/configupdater/api/v1alpha1"
@@ -14,13 +15,14 @@ import (
 	"github.com/ngdmquannn/configupdater/internal/validate"
 )
 
-const renderAlertsUsage = `usage: configupdater render-alerts --config FILE --gitops DIR [--source REF] [--digest SHA] FILE
+const renderAlertsUsage = `usage: configupdater render-alerts --config FILE --gitops DIR [--source REF] [--digest SHA] [--rule-file OUT] FILE
 
 Renders FILE, a Prometheus rule file, into <spec.alerts.path>/app-alerts/
 inside the GitOps checkout --gitops: one PrometheusRule for the environment
 of the ConfigUpdater in --config. Every expression is limited to
 spec.alerts.namespace and rules that skip the environment are left out.
-Nothing is written if any check fails. render-alerts never
+Nothing is written if any check fails. --rule-file also writes the same
+groups as a plain rule file, for promtool check rules. render-alerts never
 reads spec.targets, and render never reads spec.alerts.
 Exit status: 0 written or unchanged, 1 problems found, 2 usage or I/O error.
 `
@@ -33,6 +35,7 @@ func renderAlertsCommand(args []string, stdout, stderr io.Writer) int {
 	gitops := fs.String("gitops", "", "GitOps checkout to write into")
 	source := fs.String("source", localSource, "artifact reference recorded in the header")
 	digest := fs.String("digest", "", "artifact digest recorded in the header")
+	ruleFile := fs.String("rule-file", "", "also write the rendered groups to this file, for promtool")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitOK
@@ -85,6 +88,11 @@ func renderAlertsCommand(args []string, stdout, stderr io.Writer) int {
 		printLines(stdout, file, err)
 		return exitViolations
 	}
+	if *ruleFile != "" {
+		if code := writeRuleFile(stdout, stderr, file, *ruleFile, res); code != exitOK {
+			return code
+		}
+	}
 	changed, err := component.WriteDir(filepath.Join(dir, alertrules.Dir), files)
 	if err != nil {
 		return fail("%s: %v", a.Path, err)
@@ -115,4 +123,19 @@ func alertsDir(gitops, path string) (string, error) {
 		return "", fmt.Errorf("spec.alerts.path %q must name one directory", path)
 	}
 	return filepath.Join(gitops, filepath.FromSlash(path)), nil
+}
+
+// writeRuleFile writes the plain rule file for promtool. It holds no
+// secrets, and promtool may run as another user in a container, so it is
+// world-readable.
+func writeRuleFile(stdout, stderr io.Writer, file, out string, res alertrules.Result) int {
+	data, err := alertrules.RuleFile(res)
+	if err != nil {
+		printLines(stdout, file, err)
+		return exitViolations
+	}
+	if err := os.WriteFile(out, data, 0o644); err != nil { // #nosec G306 -- see above
+		return usageErrorFor(stderr, "render-alerts", "%v", err)
+	}
+	return exitOK
 }

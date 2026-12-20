@@ -93,6 +93,7 @@ classes: {
 inputs: Inputs {
   class: group
   appconfig: app-config.yaml {class: file}
+  rules: alert-rules.yaml {class: file}
   cu: ConfigUpdater {class: file}
   schema: flag schema {class: file}
   gitops: GitOps checkout {class: file}
@@ -102,6 +103,7 @@ cli: cmd/configupdater {
   class: group
   lint: lint {class: command}
   render: render {class: command}
+  render_alerts: render-alerts {class: command}
 }
 
 parse: Parse {
@@ -132,6 +134,7 @@ alerts: Alert rules {
 }
 
 output: "<target>/app-config/" {class: deploy-file}
+alerts_output: "<alerts.path>/app-alerts/" {class: deploy-file}
 
 inputs.appconfig -> cli: lint, render {class: flow}
 inputs.cu -> cli.render {class: flow}
@@ -141,7 +144,12 @@ cli -> parse {class: flow}
 parse -> check {class: flow}
 check -> build: render only {class: flow}
 build.component -> output: write {class: flow-deploy}
+inputs.rules -> cli.render_alerts {class: flow}
+inputs.cu -> cli.render_alerts {class: flow}
+cli.render_alerts -> alerts.alertrules {class: flow}
 alerts.alertrules -> parse.strictyaml {class: flow}
+alerts.alertrules -> build.component: files {class: flow}
+build.component -> alerts_output: write {class: flow-deploy}
 
 # A separate lane: the workflows that check every change and build releases.
 ci: CI on GitHub Actions {
