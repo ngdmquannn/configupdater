@@ -109,3 +109,18 @@ func TestCheckQueryTemplate(t *testing.T) {
 		}
 	}
 }
+
+// U+2028 and U+2029 break lines in YAML, so they could hide text.
+func TestCheckRejectsLineSeparators(t *testing.T) {
+	for _, s := range []string{"\u2028", "\u2029"} {
+		for name, edit := range map[string]func(r *Rule){
+			"expr":       func(r *Rule) { r.Expr = "up # hidden" + s + "and more" },
+			"annotation": func(r *Rule) { r.Annotations["description"] = "a" + s + "b" },
+			"label":      func(r *Rule) { r.Labels["component"] = "a" + s + "b" },
+		} {
+			if vs := secCheck(t, edit); len(vs) == 0 {
+				t.Errorf("Check accepted %U in the %s", []rune(s)[0], name)
+			}
+		}
+	}
+}

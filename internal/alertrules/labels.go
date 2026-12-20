@@ -63,8 +63,9 @@ func matchesAny(globs []string, name string) bool {
 }
 
 // characters rejects Unicode format characters, which can hide text from
-// a reviewer, and control characters other than newline and tab, which
-// are allowed only where multiline is true.
+// a reviewer, line and paragraph separators, which YAML reads as line
+// breaks, and control characters other than newline and tab, which are
+// allowed only where multiline is true.
 func characters(what, s string, multiline bool) string {
 	for _, r := range s {
 		switch {
@@ -73,6 +74,8 @@ func characters(what, s string, multiline bool) string {
 			return fmt.Sprintf("%s contains a control character (%U)", what, r)
 		case unicode.Is(unicode.Cf, r):
 			return fmt.Sprintf("%s contains an invisible or formatting character (%U)", what, r)
+		case unicode.In(r, unicode.Zl, unicode.Zp):
+			return fmt.Sprintf("%s contains a line or paragraph separator (%U)", what, r)
 		}
 	}
 	return ""
