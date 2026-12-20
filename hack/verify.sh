@@ -96,7 +96,7 @@ check_fixture() {
 
 check_scripts() {
   echo "Shell scripts"
-  local scripts=(examples/ci/*.sh hack/e2e/kind.sh test/ci-scripts/run.sh test/ci-scripts/oras test/check-actions/run.sh)
+  local scripts=(examples/ci/*.sh hack/e2e/kind.sh hack/install-syft.sh test/ci-scripts/run.sh test/ci-scripts/oras test/check-actions/run.sh test/install-syft/run.sh)
   # CI must run shellcheck; only a local run may skip it.
   if ! command -v shellcheck >/dev/null; then
     if [ -n "${CI-}" ]; then bad "shellcheck not installed (required in CI)"
@@ -106,6 +106,9 @@ check_scripts() {
   # The examples/ci scripts against a stub oras; no cluster or registry.
   if test/ci-scripts/run.sh; then pass "examples/ci scripts pass test/ci-scripts"
   else bad "test/ci-scripts/run.sh failed"; fi
+  # hack/install-syft.sh against a stub curl; no network.
+  if test/install-syft/run.sh; then pass "hack/install-syft.sh passes test/install-syft"
+  else bad "test/install-syft/run.sh failed"; fi
 }
 
 check_diagrams() {
