@@ -1,10 +1,13 @@
 # Jobs to add to the GitOps repository's .gitlab-ci.yml. They render the
 # newest AppConfig into the checkout, then publish the tree as an OCI
 # artifact or propose it in a merge request. Alert jobs render the newest
-# alert rules and propose them in their own merge request. See decision 0002.
+# alert rules and propose them in their own merge request, which may merge
+# on its own. See decisions 0002 and 0005.
 #
-# Copy render-newest.sh, publish-oci.sh, propose-mr.sh and
-# check-alerts-mr.sh into the GitOps repository's ci/ directory. Keep each ConfigUpdater file outside every
+# Copy render-newest.sh, publish-oci.sh, propose-mr.sh, check-alerts-mr.sh
+# and check-bot-mr.sh into the GitOps repository's ci/ directory, and merge
+# them into PUBLISH_BRANCH before you add these jobs: the merge request
+# checks read them from there. Keep each ConfigUpdater file outside every
 # overlay, such as configupdater/dev.yaml.
 #
 # CI/CD variables, all protected; mask every credential:
@@ -13,13 +16,13 @@
 #                           (registry.example.com)
 # CONFIG_REPO               OCI repository of the AppConfig artifacts
 #                           (registry.example.com/shop/api-config)
+# ALERTS_REPO               OCI repository of the alert rule artifacts
+#                           (registry.example.com/shop/api-alerts)
 # PUBLISH_REPO              OCI repository that holds only deploy trees, the
 #                           Argo CD repoURL without oci://
 #                           (registry.example.com/shop/deploy)
 # CONFIGUPDATER_URL         release archive that contains the configupdater CLI
 # CONFIGUPDATER_SHA256      SHA-256 of that archive, from the release's checksums
-# ALERTS_REPO               OCI repository of the alert rule artifacts
-#                           (registry.example.com/shop/api-alerts)
 # PROMTOOL_URL              Prometheus release archive (linux-amd64) of the
 #                           version your cluster runs; the alert jobs use
 #                           its promtool
@@ -28,11 +31,13 @@
 # PUBLISH_PUSH_USER/_PASSWORD     pull and push access to PUBLISH_REPO only,
 #                                 used by the OCI job; environment scope
 #                                 configupdater-dev
-# GITOPS_PUSH_TOKEN         project access token on this repository, role
-#                           Developer, scope write_repository, used by the
-#                           merge request jobs; one variable per
-#                           environment scope: configupdater-prod and
-#                           configupdater-alerts-prod
+# GITOPS_PUSH_TOKEN         token of the config bot: a project access token
+#                           on this repository, role Developer, scope
+#                           write_repository; environment scope
+#                           configupdater-prod
+# GITOPS_ALERTS_PUSH_TOKEN  token of the alerts bot, ALERTS_BOT_USER: another
+#                           project access token with the same role and
+#                           scope; environment scope configupdater-alerts-prod
 # GITOPS_API_TOKEN          only with AUTO_MERGE: a token with scope read_api
 #                           on this project; environment scope
 #                           configupdater-alerts-prod
@@ -40,28 +45,33 @@
 # Set per job, below: ENV_PREFIX (tag prefix of the environment), CU_FILE
 # (ConfigUpdater file), PUBLISH_BRANCH (branch the job deploys or targets),
 # MOVING_TAG (Argo CD targetRevision, OCI job) and CU_NAME (the
-# ConfigUpdater's metadata.name, merge request jobs).
+# ConfigUpdater's metadata.name, merge request jobs). ALERTS_BOT_USER and
+# ALERTS_CU_FILES are set once, in variables.
 #
 # Project settings these jobs rely on:
 #   - PUBLISH_BRANCH is a protected branch, so only it sees the credentials.
+#     "Allowed to merge": your maintainers and, only if you set AUTO_MERGE,
+#     the alerts bot. The config bot never gets merge rights: a person
+#     merges every config merge request.
 #   - Settings > CI/CD > General pipelines > CI/CD configuration file: point
 #     it at a file in a separate project that only the platform team can
 #     change, such as .gitlab-ci.yml@platform/gitops-ci. A pipeline then
 #     never runs a .gitlab-ci.yml from a merge request branch, so that
-#     branch can't drop alerts-mr-check before an automatic merge.
-#   - On Premium or Ultimate, protect configupdater/* and
-#     configupdater-alerts/* with "Allowed to merge: No one", "Allowed to
-#     push and merge" set to the bot user of GITOPS_PUSH_TOKEN, and
-#     "Allowed to force push" on: each newer configuration replaces the
-#     branch.
-#   - On Free, leave both unprotected. Free protects by role only, so
-#     every Developer could push there, and protected variables
-#     reach pipelines on protected branches: a Developer could push an
-#     edited .gitlab-ci.yml to configupdater/x and read them.
+#     branch can't drop alerts-mr-check or alerts-bot-check.
+#   - On Premium or Ultimate, protect configupdater/* with "Allowed to
+#     merge: No one", "Allowed to push and merge" set to the config bot and
+#     "Allowed to force push" on, and configupdater-alerts/* the same way
+#     for the alerts bot: each newer configuration replaces the branch.
+#   - On Free, leave both unprotected and leave AUTO_MERGE unset. Free
+#     protects by role only, so every Developer could push there, and
+#     protected variables reach pipelines on protected branches: a
+#     Developer could push an edited .gitlab-ci.yml to configupdater/x and
+#     read them.
 #   - The configupdater-* environments are protected environments, which
-#     need GitLab Premium or Ultimate. Scope each credential to the one environment whose job needs it, so
-#     the OCI job never gets GITOPS_PUSH_TOKEN and the merge request job
-#     never gets PUBLISH_PUSH_PASSWORD.
+#     need GitLab Premium or Ultimate. Scope each credential to the one
+#     environment whose job needs it, so render jobs get no push credential,
+#     the OCI job never gets a GitOps token and each bot's token reaches
+#     only its own propose job.
 #   - Settings > CI/CD > Variables: set "Minimum role to use pipeline
 #     variables" to "No one allowed" (no_one_allowed). It covers the
 #     triggers API too, so a trigger or schedule can't override
@@ -83,11 +93,26 @@
 #     the first pipeline: PUT /projects/:id/resource_groups/<group> with
 #     process_mode=oldest_first, for each resource_group below.
 
+# The proposal branches get merge request pipelines only. A branch pipeline
+# runs neither merge request check, and "Pipelines must succeed" could take
+# it for the merge request's pipeline. Merge these rules into your own
+# workflow: rules, if you have them.
+workflow:
+  rules:
+    - if: $CI_COMMIT_BRANCH =~ /^configupdater(-alerts)?\//
+      when: never
+    - when: always
+
 variables:
   # Pin the image by digest: these jobs see registry credentials.
   ALPINE_IMAGE: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
   ORAS_URL: https://github.com/oras-project/oras/releases/download/v1.3.0/oras_1.3.0_linux_amd64.tar.gz
   ORAS_SHA256: 6cdc692f929100feb08aa8de584d02f7bcc30ec7d88bc2adc2054d782db57c64
+  # The user name of the alerts bot, whose token is GITOPS_ALERTS_PUSH_TOKEN.
+  ALERTS_BOT_USER: shop-alerts-bot
+  # <metadata.name>=<ConfigUpdater file> for each ConfigUpdater that sets
+  # spec.alerts, separated by spaces.
+  ALERTS_CU_FILES: shop-api-prod=configupdater/prod.yaml
 
 .configupdater-branch:
   image: $ALPINE_IMAGE
@@ -158,59 +183,82 @@ variables:
     - printf '%s' "$PUBLISH_PUSH_PASSWORD" | oras login "$REGISTRY_HOST" -u "$PUBLISH_PUSH_USER" --password-stdin
     - sh ci/publish-oci.sh . "$PUBLISH_REPO" "$MOVING_TAG" "$SEQ" "$CI_COMMIT_SHORT_SHA"
 
-# Propose the rendered tree in a merge request from configupdater/<name>.
-# Use it for an environment that needs review, such as production.
-.configupdater-merge-request:
+# Render for a merge request with pull access only: the job has no
+# environment, so no push credential reaches it. The propose job gets the
+# rendered files and the render output as plain artifacts. render removes
+# stale patches, which an artifact can't carry, so it lists those too.
+.configupdater-mr-render:
   extends: .configupdater-render
   script:
+    - cp /tmp/render.out configupdater-render.out
+    - git ls-files --deleted -- ':(glob)**/app-config/*.patch.yaml' >configupdater-deleted.txt
+  artifacts:
+    expire_in: 1 day
+    paths:
+      - configupdater-render.out
+      - configupdater-deleted.txt
+      - "**/app-config/kustomization.yaml"
+      - "**/app-config/*.patch.yaml"
+      - "**/app-alerts/kustomization.yaml"
+      - "**/app-alerts/prometheusrule.yaml"
+
+# Propose what the render job wrote. The scripts come from HEAD, never from
+# the files the artifacts were unpacked over. Of the render output, only a
+# TAG= and a DIGEST= line that match their patterns are read.
+.configupdater-propose:
+  extends: .configupdater-branch
+  before_script:
+    - apk add --no-cache curl git
     - |
-      # propose-mr.sh reads GITOPS_PUSH_TOKEN from the environment, so it
-      # never shows up in a URL or an argument list. The user name in the
-      # URL keeps the runner's own URL rewrite, which adds the read-only
-      # job token, away.
+      for s in propose-mr.sh check-alerts-mr.sh; do git show "HEAD:ci/$s" >"/tmp/$s" || exit 1; done
+      TAG=$(sed -n 's/^TAG=\([a-z0-9-]*-[0-9]\{1,18\}-[0-9a-f]\{7,40\}\)$/\1/p' configupdater-render.out)
+      DIGEST=$(sed -n 's/^DIGEST=\(sha256:[0-9a-f]\{64\}\)$/\1/p' configupdater-render.out)
+      # The user name in the URL keeps the runner's own URL rewrite, which
+      # adds the read-only job token, away. propose-mr.sh reads the token
+      # from the environment, so it never shows up in a URL or an argument.
       PUSH_URL=$(printf '%s' "$CI_SERVER_URL" | sed 's,://,://oauth2@,')/$CI_PROJECT_PATH.git
       export PUSH_URL
-      sh ci/propose-mr.sh config . "$CU_NAME" "$CONFIG_REPO" "$TAG" "$DIGEST"
 
-# Render the newest alert rules with pull access only: the job has no
-# environment, so no push credential reaches it. render-newest.sh runs
-# promtool on the developer's file and on the rendered rules.
+# Propose the rendered tree in a merge request from configupdater/<name>,
+# with the config bot's token. Use it for an environment that needs review,
+# such as production.
+.configupdater-merge-request:
+  extends: .configupdater-propose
+  script:
+    - |
+      while IFS= read -r f; do
+        case $f in *app-config/*.patch.yaml) rm -f -- "$f" ;; esac
+      done <configupdater-deleted.txt
+      sh /tmp/propose-mr.sh config . "$CU_NAME" "$CONFIG_REPO" "$TAG" "$DIGEST"
+
+# Render the newest alert rules; render-newest.sh runs promtool on the
+# developer's file and on the rendered rules.
 .configupdater-alerts-render:
-  extends: .configupdater-render
+  extends: .configupdater-mr-render
   variables:
     RENDER_KIND: alerts
     RULE_FILE: /tmp/configupdater-rules.yaml
-  script:
-    - printf 'ALERTS_TAG=%s\nALERTS_DIGEST=%s\n' "$TAG" "$DIGEST" >alerts.env
-  artifacts:
-    expire_in: 1 day
-    paths: ["**/app-alerts/kustomization.yaml", "**/app-alerts/prometheusrule.yaml"]
-    reports:
-      dotenv: alerts.env
 
-# Propose the rendered app-alerts/ directories in a merge request from
-# configupdater-alerts/<name>. propose-mr.sh commits nothing else.
+# Propose the rendered app-alerts/ directory in a merge request from
+# configupdater-alerts/<name>, with the alerts bot's token. propose-mr.sh
+# commits nothing else and first runs the alerts-mr-check checks.
 #
 # AUTO_MERGE: "1" lets GitLab merge it once its pipeline, alerts-mr-check
-# included, succeeds (decision 0005). Set it only when configupdater-alerts/*
-# is protected for the bot user (Premium or Ultimate) and the bot may merge
-# into PUBLISH_BRANCH. propose-mr.sh refuses to push unless "Pipelines must
-# succeed" is on and "Skipped pipelines are considered successful" is off.
+# and alerts-bot-check included, succeeds (decision 0005). Set it only on
+# Premium or Ultimate, with configupdater-alerts/* protected for the alerts
+# bot and the alerts bot allowed to merge into PUBLISH_BRANCH. propose-mr.sh
+# refuses to push unless "Pipelines must succeed" is on and "Skipped
+# pipelines are considered successful" is off.
 .configupdater-alerts-merge-request:
-  extends: .configupdater-branch
-  variables:
-    GITOPS_PROJECT_ID: $CI_PROJECT_ID
-  before_script:
-    - apk add --no-cache curl git
+  extends: .configupdater-propose
   script:
     - |
-      PUSH_URL=$(printf '%s' "$CI_SERVER_URL" | sed 's,://,://oauth2@,')/$CI_PROJECT_PATH.git
-      export PUSH_URL
-      sh ci/propose-mr.sh alerts . "$CU_NAME" "$ALERTS_REPO" "$ALERTS_TAG" "$ALERTS_DIGEST"
+      GITOPS_PUSH_TOKEN=$GITOPS_ALERTS_PUSH_TOKEN GITOPS_PROJECT_ID=$CI_PROJECT_ID \
+        sh /tmp/propose-mr.sh alerts . "$CU_NAME" "$ALERTS_REPO" "$TAG" "$DIGEST"
 
-# One job per environment. A job's environment scopes its credentials, and
-# its resource_group keeps a schedule and a trigger from publishing at the
-# same time.
+# One render job, and for a merge request one propose job, per environment.
+# A job's environment scopes its credentials, and its resource_group keeps
+# a schedule and a trigger from publishing at the same time.
 configupdater-dev:
   extends: .configupdater-oci
   environment: configupdater-dev
@@ -221,18 +269,24 @@ configupdater-dev:
     PUBLISH_BRANCH: main
     MOVING_TAG: dev
 
-configupdater-prod:
-  extends: .configupdater-merge-request
-  environment: configupdater-prod
-  resource_group: configupdater-prod
+configupdater-prod-render:
+  extends: .configupdater-mr-render
   variables:
     ENV_PREFIX: release
     CU_FILE: configupdater/prod.yaml
     PUBLISH_BRANCH: main
+
+configupdater-prod:
+  extends: .configupdater-merge-request
+  needs: [configupdater-prod-render]
+  environment: configupdater-prod
+  resource_group: configupdater-prod
+  variables:
+    PUBLISH_BRANCH: main
     CU_NAME: shop-api-prod
 
 # Alert rules of production. Add both jobs for each environment whose
-# ConfigUpdater file sets spec.alerts.
+# ConfigUpdater file sets spec.alerts, and its name to ALERTS_CU_FILES.
 configupdater-alerts-prod-render:
   extends: .configupdater-alerts-render
   variables:
@@ -246,25 +300,40 @@ configupdater-alerts-prod:
   environment: configupdater-alerts-prod
   resource_group: configupdater-alerts-prod
   variables:
+    CU_FILE: configupdater/prod.yaml
     PUBLISH_BRANCH: main
     CU_NAME: shop-api-prod
     # AUTO_MERGE: "1"
 
-# Check each merge request from configupdater-alerts/<name> again in its
-# own pipeline: only that ConfigUpdater's app-alerts/ files may change.
-# check-alerts-mr.sh comes from the diff base, never from the branch.
-# ALERTS_CU_FILES maps each <name> to its ConfigUpdater file; an unknown
-# name fails the job, so the merge request can't merge on its own.
-alerts-mr-check:
+# The merge request checks read their scripts from the diff base, never
+# from the merge request.
+.configupdater-mr-check:
   image: $ALPINE_IMAGE
   stage: test
   variables:
     GIT_DEPTH: "0"
-    ALERTS_CU_FILES: shop-api-prod=configupdater/prod.yaml
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^configupdater-alerts\//
   before_script:
     - apk add --no-cache git
+
+# Every merge request pipeline: fail one the alerts bot started from any
+# branch but configupdater-alerts/<name> for a name in ALERTS_CU_FILES.
+alerts-bot-check:
+  extends: .configupdater-mr-check
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - |
+      git show "$CI_MERGE_REQUEST_DIFF_BASE_SHA:ci/check-bot-mr.sh" >/tmp/check-bot-mr.sh || exit 1
+      sh /tmp/check-bot-mr.sh "$ALERTS_BOT_USER" "$GITLAB_USER_LOGIN" "$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME" "$ALERTS_CU_FILES"
+
+# Check each merge request from configupdater-alerts/<name> again in its
+# own pipeline: only that ConfigUpdater's app-alerts/ files may change, and
+# only as render-alerts writes them. An unknown name fails the job, so the
+# merge request can't merge on its own.
+alerts-mr-check:
+  extends: .configupdater-mr-check
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^configupdater-alerts\//
   script:
     - |
       name=${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME#configupdater-alerts/} cu=""
