@@ -46,6 +46,11 @@ echo "promtool $*" >>"$STUB_REGISTRY/log"
 case $4 in "${RULE_FILE-}") exit "${STUB_PROMTOOL_OUT_RC:-0}" ;; *) exit "${STUB_PROMTOOL_IN_RC:-0}" ;; esac
 EOF
 chmod +x "$t/cu/promtool"
+# The render-alerts round trip builds configupdater with the developer's Go
+# caches; read them before isolate_git moves HOME.
+if command -v go >/dev/null; then
+  go_cache=$(go env GOCACHE) go_modcache=$(go env GOMODCACHE) go_path=$(go env GOPATH)
+fi
 # isolate_git keeps the developer's repository and settings out of reach.
 # A Git hook, such as pre-commit running hack/verify.sh, exports GIT_DIR and
 # GIT_INDEX_FILE for the real repository, so drop every GIT_ variable and
@@ -771,20 +776,45 @@ check_mr() {
   out=$(PATH="$t/bin" sh "$root/examples/ci/check-alerts-mr.sh" "$g" configupdater/prod.yaml "${1:-$base}" HEAD 2>&1); rc=$?
 }
 
-# testdata/alerts holds, byte for byte, the files render-alerts commits for
-# examples/alerts on feat/render-alerts (PR #43). Once that merges, read
-# examples/alerts instead.
-start "alerts-mr-check passes the files the Go renderer commits"
+start "alerts-mr-check passes the examples/alerts files render-alerts commits"
 checkout
 mkdir -p "$g/configupdater" "$g/dev/app-alerts"
-cp "$root/test/ci-scripts/testdata/alerts/configupdater-dev.yaml" "$g/configupdater/dev.yaml"
+cp "$root/examples/alerts/configupdater-dev.yaml" "$g/configupdater/dev.yaml"
 commit "$g" cu; base=$(git -C "$g" rev-parse HEAD)
-cp "$root/test/ci-scripts/testdata/alerts/gitops/dev/app-alerts/kustomization.yaml" \
-  "$root/test/ci-scripts/testdata/alerts/gitops/dev/app-alerts/prometheusrule.yaml" "$g/dev/app-alerts/"
+cp "$root/examples/alerts/gitops/dev/app-alerts/kustomization.yaml" \
+  "$root/examples/alerts/gitops/dev/app-alerts/prometheusrule.yaml" "$g/dev/app-alerts/"
 commit "$g" rendered
 out=$(PATH="$t/bin" sh "$root/examples/ci/check-alerts-mr.sh" "$g" configupdater/dev.yaml "$base" HEAD 2>&1); rc=$?
 want_rc 0
 want_out "changes only dev/app-alerts"
+
+# The Go renderer and these scripts must agree: build configupdater from
+# this tree, render examples/alerts with it and propose the result, which
+# runs the alerts-mr-check checks, then run alerts-mr-check on the branch.
+if [ -z "${go_cache-}" ]; then
+  echo "skip: go not found, so the render-alerts round trip doesn't run"
+else
+  start "propose-mr.sh and alerts-mr-check accept what the built render-alerts writes"
+  mr_checkout
+  cp "$root/examples/alerts/configupdater-dev.yaml" "$g/configupdater/dev.yaml"
+  commit "$g" cu; git -C "$g" push -q origin HEAD:refs/heads/dev
+  out=$(cd "$root" && GOCACHE=$go_cache GOMODCACHE=$go_modcache GOPATH=$go_path GOFLAGS=-mod=readonly \
+    go build -buildvcs=false -o "$t/go-$n/configupdater" ./cmd/configupdater 2>&1); rc=$?
+  want_rc 0
+  out=$("$t/go-$n/configupdater" render-alerts --config "$g/configupdater/dev.yaml" --gitops "$g" \
+    --source "$alr:dev-12-abcdef12" --digest "$dig" --rule-file "$t/go-$n/rules.yaml" \
+    "$root/examples/alerts/alert-rules.yaml" 2>&1); rc=$?
+  want_rc 0
+  want_out "dev/app-alerts: written"
+  out=$(PATH="$t/bin" PUBLISH_BRANCH=dev CU_FILE=configupdater/dev.yaml \
+    sh "$root/examples/ci/propose-mr.sh" alerts "$g" api-dev "$alr" dev-12-abcdef12 "$dig" 2>&1); rc=$?
+  want_rc 0
+  want_out "proposed alerts(api-dev): dev-12-abcdef12"
+  out=$(PATH="$t/bin" sh "$root/examples/ci/check-alerts-mr.sh" "$g.origin" configupdater/dev.yaml \
+    dev configupdater-alerts/api-dev 2>&1); rc=$?
+  want_rc 0
+  want_out "changes only dev/app-alerts"
+fi
 
 start "alerts-mr-check passes the files render-alerts writes"
 mr_base; alerts_dir monitoring/prod
