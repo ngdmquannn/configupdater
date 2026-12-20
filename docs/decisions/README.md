@@ -35,3 +35,4 @@ Add a line here for each new record; `hack/verify.sh architecture` fails when on
 - [0002: Ship render in CI before the controller](0002-render-in-ci.md)
 - [0003: Select Job and CronJob workloads](0003-job-and-cronjob-workloads.md)
 - [0004: Render alert rules into a PrometheusRule per environment](0004-alert-rules-per-environment.md)
+- [0005: Let alert merge requests merge automatically](0005-alert-merge-requests-merge-automatically.md)

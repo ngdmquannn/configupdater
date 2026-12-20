@@ -44,7 +44,7 @@ These were settled in the proposal. Don't change them as a side effect of other 
 - Write-back targets Kustomize Components in `<dir>/app-config/` and, for alert rules, `<alerts.path>/app-alerts/` (decision 0004); Helm values are planned for `v1beta1`; Docker Compose is out of scope
 - Names are deny-by-default; nothing in the base manifest can be overridden; `$(` is rejected in values and only `passthrough` emits references
 - Artifact ordering uses the numeric `seq` in the tag, never client-supplied timestamps
-- Protected branches only receive merge requests, and merge request text never includes developer-written text
+- Protected branches only receive merge requests, and merge request text never includes developer-written text; alert merge requests may merge automatically (decision 0005)
 - The display name is "ConfigUpdater"; commands, namespaces, image names and the API group are lowercase
 
 ## Workflow

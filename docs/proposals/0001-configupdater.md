@@ -532,6 +532,10 @@ Each environment's rule evaluates its inner expression across every namespace on
 - Title and description are built from controller-generated text only: digests, the source commit SHA, the per-workload diff, the schema check result. Developer-controlled text such as commit messages is never included, which rules out quick-action injection.
 - A merge request closed without merging is not reopened for the same digest.
 - The `configupdater/*` branches SHOULD be protected so that only the bot can push to them.
+- Alert rules ([Alert Rules](#alert-rules)) use their own fixed branch, `configupdater-alerts/<metadata.name>`. Their title and description list only the source reference, the digest, the GitOps commit and the changed directories, never rule names, expressions, labels or annotations.
+- Alert merge requests MAY merge automatically ([decision 0005](../decisions/0005-alert-merge-requests-merge-automatically.md)). With `AUTO_MERGE=1`, the push adds `-o merge_request.merge_when_pipeline_succeeds`. Configuration merge requests MUST NOT: `AUTO_MERGE` with kind `config` is a usage error, exit status 2.
+- Before an alert merge request merges automatically, four gates pass: `render-alerts` and `promtool check rules --lint-fatal` in the protected-branch pipeline before any push; a refusal to push a diff outside `**/app-alerts/kustomization.yaml` and `**/app-alerts/prometheusrule.yaml`; an `alerts-mr-check` job in the merge request pipeline that repeats that path check; and the project setting "Pipelines must succeed".
+- With `AUTO_MERGE`, `configupdater-alerts/*` MUST be pushable only by the bot, and the bot MUST be allowed to merge into the target branch. GitLab Free can't limit a branch to one user, so leave `AUTO_MERGE` unset there.
 
 ### Validation rules
 
@@ -597,6 +601,8 @@ Only the platform team should be able to create or edit `ConfigUpdater` objects;
 | Git | `write_repository` on one GitOps repository, Developer role, scoped by Secret annotations. Not shared with the GitOps engine. |
 | CI push | Push on the configuration repository only, available to protected branches only. |
 | CI image push | Push on the image repository, used only to attach flag schemas. Kept separate from the configuration push credential. |
+
+**Alert merge requests that merge automatically** ([decision 0005](../decisions/0005-alert-merge-requests-merge-automatically.md)). The bot's Git token can then merge without a person. Whoever holds it can push a branch whose CI file drops `alerts-mr-check`, so the Argo CD AppProject that syncs `app-alerts/` is the last limit. It SHOULD allow only `monitoring.coreos.com/PrometheusRule` in the rule namespace. A valid but noisy rule deploys unreviewed; the fix is a roll-forward of the rule file.
 
 **Threats explicitly out of scope for v1alpha1.** Artifact provenance beyond registry access control (cosign verification is planned for `v1beta1`), and a malicious developer who changes flag defaults in code.
 
@@ -694,3 +700,4 @@ Pods run with the `restricted` Pod Security Standard: non-root, read-only root f
 - 2026-12-14: Render in CI ships in v0.1.0 before the controller, publishing a merge request or an OCI artifact ([decision 0002](../decisions/0002-render-in-ci.md)).
 - 2026-12-20: `Job` and `CronJob` added to the workload kinds ([decision 0003](../decisions/0003-job-and-cronjob-workloads.md)).
 - 2026-12-20: Alert rules rendered in CI into one PrometheusRule per environment ([decision 0004](../decisions/0004-alert-rules-per-environment.md)).
+- 2026-12-20: Alert merge requests may merge automatically ([decision 0005](../decisions/0005-alert-merge-requests-merge-automatically.md)).
