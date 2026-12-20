@@ -1,6 +1,6 @@
 # Render in CI and publish to Argo CD
 
-v0.1.0 has no controller, so you run ConfigUpdater from a CI job instead. The job picks the newest `app-config.yaml` from your registry, runs `configupdater lint` and `configupdater render`, and publishes the result: as an OCI artifact that Argo CD syncs, or as a merge request against your GitOps repository. This page shows how to set up that job, point Argo CD at the artifact, read the job log, and run Kubernetes Jobs and CronJobs under Argo CD. [Decision 0002](decisions/0002-render-in-ci.md) records why v0.1.0 works this way and what it gives up.
+v0.1.0 has no controller, so you run ConfigUpdater from a CI job instead. The job picks the newest `app-config.yaml` from your registry, runs `configupdater lint` and `configupdater render`, and publishes the result: as an OCI artifact that Argo CD syncs, or as a merge request against your GitOps repository. This page shows how to set up that job, point Argo CD at the artifact, read the job log, run Kubernetes Jobs and CronJobs under Argo CD, and render alert rules in GitLab CI. [Decision 0002](decisions/0002-render-in-ci.md) records why v0.1.0 works this way and what it gives up.
 
 ## How the job works
 
@@ -14,7 +14,7 @@ Every run does the same four steps:
 The two flavors are:
 
 - **OCI artifact**: [`publish-oci.sh`](../examples/ci/publish-oci.sh) pushes the whole rendered tree, without `.git`, under an immutable tag such as `dev-43-85c737db`. Then it moves a tag that Argo CD follows, `MOVING_TAG`, usually the environment name (`dev`). Don't use it for an environment whose GitOps branch is protected.
-- **Merge request**: the job commits the rendered files as `config(<name>): <tag>`, force-pushes the branch `configupdater/<name>` and opens or updates a merge request. A person merges it. Use it for any environment whose GitOps branch is protected.
+- **Merge request**: the job commits the rendered files as `config(<name>): <tag>`, pushes the branch `configupdater/<name>` and opens or updates a merge request. A person merges it. Use it for any environment whose GitOps branch is protected. [Propose a merge request](#propose-a-merge-request) shows how the GitLab jobs do it.
 
 The job can run in either of two pipelines:
 
@@ -22,6 +22,23 @@ The job can run in either of two pipelines:
 - **The application pipeline**: simpler when one team owns both repositories. The trade-off, from decision 0002: anyone who can edit that pipeline can publish the deploy tree, because the job holds the publish credentials. Deny-by-default, base protection and "never updates images" become advisory there.
 
 The examples ship both flavors for GitLab CI in [`gitlab-render.yml`](../examples/ci/gitlab-render.yml) and for GitHub Actions in [`github-render.yml`](../examples/ci/github-render.yml). The header of each file lists the variables and project settings it needs.
+
+### Propose a merge request
+
+On GitLab, the merge request flavor runs as two jobs, so the job that parses developer YAML never holds a push token:
+
+- **`configupdater-prod-render`** has no environment, so it gets the pull credential only. It runs `render-newest.sh` and hands on, as job artifacts, the rendered files, its output as `configupdater-render.out` and the stale patches render removed as `configupdater-deleted.txt`.
+- **`configupdater-prod`** runs in the `configupdater-prod` environment with `GITOPS_PUSH_TOKEN`. It reads its scripts from the commit, never from the artifacts, takes only a `TAG=` and a `DIGEST=` line that match their patterns from the render output, deletes the listed patches and runs [`propose-mr.sh`](../examples/ci/propose-mr.sh).
+
+`propose-mr.sh` then:
+
+1. Proposes only when HEAD is the tip of `origin/PUBLISH_BRANCH`. A retried job for an older commit proposes nothing and exits 0.
+2. Commits on top of HEAD only the files render writes, `**/app-config/kustomization.yaml` and `**/app-config/[!.]*.patch.yaml`, and stages nothing else. Among those, it refuses a file that isn't a regular file and any deletion except a stale patch.
+3. Never replaces a branch that proposes a higher `seq`, and pushes nothing when the branch already holds the same tree.
+4. Force-pushes `configupdater/<name>` with a lease on the commit it fetched, so a push that raced it fails instead of being overwritten.
+5. Opens or updates the merge request through push options. The title and description hold generated text only: the source, tag, digest, GitOps commit and changed directories.
+
+The token reaches Git through a credential helper that reads it from the environment, so it never shows up in a URL or an argument list. The GitHub example keeps these steps in the workflow; `propose-mr.sh` is for GitLab.
 
 ## Set up the job
 
@@ -37,7 +54,7 @@ Each job gets only what it uses:
 
 - **Pull** on `CONFIG_REPO`: every job, for `render-newest.sh`
 - **Push** on `PUBLISH_REPO`: the OCI job only
-- **A project access token** with role Developer and scope `write_repository` on the GitOps repository: the GitLab merge request job only. The GitHub job uses `GITHUB_TOKEN` with `contents: write` and `pull-requests: write`.
+- **A project access token** with role Developer and scope `write_repository` on the GitOps repository: the GitLab propose job only, never its render job. The GitHub job uses `GITHUB_TOKEN` with `contents: write` and `pull-requests: write`.
 
 Render parses YAML a developer wrote, so the examples run `render-newest.sh` under `env -i` with an allowlist. It gets `PATH`, `HOME`, `DOCKER_CONFIG`, `ORAS_FLAGS` and `TMPDIR`, and on GitLab the proxy and CA variables. Everything else is dropped, `CI_JOB_TOKEN` and the runner's tokens included. `DOCKER_CONFIG` is a throwaway directory that holds only the pull login, deleted after render. Only the publish step logs in with push access, using `--password-stdin`.
 
@@ -49,6 +66,7 @@ The GitLab jobs rely on these project settings:
 - On Premium or Ultimate, protect `configupdater/*` with **Allowed to merge** set to **No one** and **Allowed to push and merge** set to the bot user of the project access token. Turn on **Allowed to force push**, because each newer configuration replaces the branch.
 - On Free, leave `configupdater/*` unprotected. Free can only protect by role, so every Developer could push there. Protected variables also reach pipelines on protected branches, so a Developer could push an edited `.gitlab-ci.yml` to `configupdater/x` and read them. Before you merge, check that every commit on `configupdater/<name>` is the bot's. Anyone with Developer or write access can add commits under the generated title.
 - `configupdater-dev` and `configupdater-prod` are protected environments, which need GitLab Premium or Ultimate. Scope each credential to the one environment whose job needs it. Then the OCI job never sees `GITOPS_PUSH_TOKEN` and the merge request job never sees `PUBLISH_PUSH_PASSWORD`.
+- The `workflow:` rules at the top of `gitlab-render.yml` run no branch pipeline for `configupdater/*` and `configupdater-alerts/*`, only merge request pipelines. Merge them into your own `workflow:` rules, if you have any.
 - In **Settings > CI/CD > Variables**, set **Minimum role to use pipeline variables** to **No one allowed**. It covers the triggers API too, so a trigger or schedule can't override `CONFIG_REPO`, `CONFIGUPDATER_URL` or any other variable.
 - Keep `PUBLISH_REPO` out of the GitOps project's own container registry, or make sure `CI_JOB_TOKEN` can't push there. Every job of the project holds that token.
 - A pipeline schedule on `PUBLISH_BRANCH`, every 15 minutes for example. A schedule or trigger token runs as the user who owns it. That user must be allowed to push or merge to `PUBLISH_BRANCH` and to deploy to the protected environment.
@@ -265,7 +283,20 @@ dev-44-bbbbbbb
 | 1 | HEAD isn't on `PUBLISH_BRANCH`, `MOVING_TAG` moved while the job ran, `MOVING_TAG` points to a digest no immutable tag names, or the immutable tag holds another tree | `publish-oci: HEAD isn't on PUBLISH_BRANCH main; ...` |
 | 2 | A usage, Git, registry or I/O error | |
 
-One AppConfig with a huge `seq` pins the environment: nothing with a lower `seq` publishes until someone deletes the tags with that `seq` in both repositories.
+`propose-mr.sh` exits with:
+
+| Status | Meaning | Example line |
+|---|---|---|
+| 0 | Proposed | `propose-mr: proposed config(api-prod): prod-7-5b6c2d01 on configupdater/api-prod` |
+| 0 | Nothing to propose: the branch tip, or the proposal branch, already holds this tree | `propose-mr: configupdater-alerts/api-prod already holds this tree; nothing pushed` |
+| 0 | The proposal branch holds a higher `seq` | `propose-mr: configupdater-alerts/api-prod proposes seq 14, above 13: newer tag already proposed; nothing pushed` |
+| 0 | The checkout is behind the branch tip, as in a retried job | `propose-mr: HEAD is behind origin/main (<tip>): not the branch tip, nothing proposed` |
+| 1 | HEAD isn't on `PUBLISH_BRANCH` | `propose-mr: HEAD isn't on PUBLISH_BRANCH main; run this job in a branch pipeline (or fetch more history)` |
+| 1 | A change outside the files the renderer writes, listed on the next lines | `propose-mr: refusing to propose changes outside the files the renderer writes:` |
+| 1 | `AUTO_MERGE=1`, but the project may merge without a passing pipeline | See [auto-merge](#let-alert-merge-requests-merge-automatically). |
+| 2 | A usage, Git or API error, such as `AUTO_MERGE=1` with kind `config` | `propose-mr: AUTO_MERGE is for alerts only; a person merges every config merge request` |
+
+One AppConfig with a huge `seq` pins the environment: nothing with a lower `seq` publishes until someone deletes the tags with that `seq`. For the OCI flavor that's the tags in both repositories; for the merge request flavor, the tag in the configuration repository and the `configupdater/<name>` branch.
 
 ## Check a GitOps checkout on merge requests
 
