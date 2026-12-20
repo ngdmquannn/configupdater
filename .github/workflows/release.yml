@@ -7,8 +7,26 @@ on:
 permissions: {}
 
 jobs:
+  # The tests run without the release job's write permissions or its
+  # signing identity.
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test ./...
+
   release:
     name: Build, checksum and sign
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the GitHub release
@@ -19,13 +37,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Only the maintainer role can create or move v* tags (the "Release
+      # tags" ruleset), so a tag that passes this check is one they made.
       - name: Check that the tag is on the release branch
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/release
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
-      - run: go test ./...
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       # syft writes the SBOMs. The script pins the release and checks its
       # SHA-256, because this job can sign with the repository's identity.
@@ -40,7 +59,7 @@ jobs:
       # Dockerfile only copies the binaries in.
       - name: Set up the image builder
         run: >-
-          docker buildx create --use --name configupdater
+          docker buildx create --use --bootstrap --name configupdater
           --driver docker-container
           --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       # Last before goreleaser, so no earlier step runs with the credential
@@ -55,6 +74,17 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # goreleaser writes the pushed digest of each tag to dist/digests.txt.
+      - name: List the image digests
+        run: |
+          if [ -f dist/digests.txt ]; then
+            {
+              echo '### Image digests'
+              echo '```'
+              cat dist/digests.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Log out of ghcr.io
         if: always()
         run: docker logout ghcr.io
