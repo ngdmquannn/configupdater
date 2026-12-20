@@ -4,17 +4,6 @@
 # the exception gets a second look instead of living forever. Keep
 # .grype.yaml in step for vulnerabilities.
 
-vulnerabilities:
-  # busybox in alpine:3.25. The fix (1.38.0-r12) is in the Alpine package
-  # repository, but no alpine:3.25 image ships it yet, and build/Dockerfile
-  # has no RUN instruction to upgrade it. Dependabot bumps the base image
-  # digest when Alpine publishes one.
-  - id: CVE-2026-124747
-    statement: >-
-      busybox wget over FTP; configupdater never runs wget, and no alpine:3.25
-      image ships the fixed busybox yet
-    expired_at: 2027-01-31
-
 misconfigurations:
   # Kubernetes manifests that aren't ConfigUpdater's own: Go test fixtures,
   # and the application Deployment in the sample GitOps repository, which

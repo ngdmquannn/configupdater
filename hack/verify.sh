@@ -143,14 +143,15 @@ check_pins() {
   echo "Image pins"
   # build/pins.Dockerfile holds the BuildKit and SBOM scanner pins, which
   # Dependabot can update there. Every other copy must match it, and the
-  # Alpine pin of the CLI image must match the CI examples.
+  # Alpine pin of the CLI image's rootfs stage must match the CI examples.
   local bad_pins=0 buildkit sbom promtool alpine f ref
   buildkit=$(sed -nE 's/^FROM ([^ ]+) AS buildkit$/\1/p' build/pins.Dockerfile 2>/dev/null)
   sbom=$(sed -nE 's/^FROM ([^ ]+) AS sbom$/\1/p' build/pins.Dockerfile 2>/dev/null)
   promtool=$(sed -nE 's/^FROM ([^ ]+) AS promtool$/\1/p' build/pins.Dockerfile 2>/dev/null)
-  alpine=$(sed -nE 's/^FROM (alpine:[^ ]+)$/\1/p' build/Dockerfile)
+  # The image's root filesystem stage: FROM --platform=$BUILDPLATFORM alpine:... AS rootfs
+  alpine=$(sed -nE 's/^FROM (--platform=[^ ]+ )?(alpine:[^ ]+) AS rootfs$/\2/p' build/Dockerfile)
   if [ -z "$buildkit" ] || [ -z "$sbom" ] || [ -z "$promtool" ] || [ -z "$alpine" ]; then
-    bad "build/pins.Dockerfile needs buildkit, sbom and promtool stages, build/Dockerfile an alpine FROM"; return
+    bad "build/pins.Dockerfile needs buildkit, sbom and promtool stages, build/Dockerfile an alpine rootfs stage"; return
   fi
   # pin_check NAME PIN FILE...: each file names the image, always as PIN.
   pin_check() {

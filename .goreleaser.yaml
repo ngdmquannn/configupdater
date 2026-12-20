@@ -53,19 +53,18 @@ dockers_v2:
       - "{{ .Major }}.{{ .Minor }}"
     platforms: [linux/amd64, linux/arm64]
     extra_files: [LICENSE]
-    labels:
-      <<: &image_annotations
-        org.opencontainers.image.title: configupdater
-        org.opencontainers.image.description: The ConfigUpdater CLI, which checks app-config.yaml and renders it into a GitOps checkout.
-        org.opencontainers.image.source: https://github.com/ngdmquannn/configupdater
-        org.opencontainers.image.url: https://github.com/ngdmquannn/configupdater
-        org.opencontainers.image.licenses: Apache-2.0
-        org.opencontainers.image.version: "v{{ .Version }}"
-        org.opencontainers.image.revision: "{{ .FullCommit }}"
-        org.opencontainers.image.created: "{{ .CommitDate }}"
-      # goreleaser reads both from the FROM line of the Dockerfile.
-      org.opencontainers.image.base.name: "{{ .BaseImage }}"
-      org.opencontainers.image.base.digest: "{{ .BaseImageDigest }}"
+    # No org.opencontainers.image.base.* labels: the image starts FROM
+    # scratch, so goreleaser has no base image to name. The Dockerfile
+    # labels the image with the Alpine packages it installs.
+    labels: &image_annotations
+      org.opencontainers.image.title: configupdater
+      org.opencontainers.image.description: The ConfigUpdater CLI, which checks app-config.yaml and renders it into a GitOps checkout.
+      org.opencontainers.image.source: https://github.com/ngdmquannn/configupdater
+      org.opencontainers.image.url: https://github.com/ngdmquannn/configupdater
+      org.opencontainers.image.licenses: Apache-2.0
+      org.opencontainers.image.version: "v{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .CommitDate }}"
     # The image index carries them too: GHCR reads the description and the
     # source of a multi-arch package from there.
     annotations: *image_annotations
