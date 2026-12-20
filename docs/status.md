@@ -32,7 +32,7 @@ These shipped in the [v0.1.1](https://github.com/ngdmquannn/configupdater/releas
 
 ## Done for v0.2.0
 
-These ship in v0.2.0. Alert rules and their CI jobs are on `develop` ([#43](https://github.com/ngdmquannn/configupdater/pull/43), [#42](https://github.com/ngdmquannn/configupdater/pull/42)). The scans and the image built from Alpine packages are in [#44](https://github.com/ngdmquannn/configupdater/pull/44), still open:
+These are on `develop` and ship in v0.2.0. Alert rules came in [#43](https://github.com/ngdmquannn/configupdater/pull/43), their CI jobs in [#42](https://github.com/ngdmquannn/configupdater/pull/42), and the scans and the image built from Alpine packages in [#44](https://github.com/ngdmquannn/configupdater/pull/44):
 
 - **Jobs and CronJobs**: `targets[].workloads[].kind` accepts `Job` and `CronJob` ([#9](https://github.com/ngdmquannn/configupdater/issues/9), [decision 0003](decisions/0003-job-and-cronjob-workloads.md)). [render.md](render.md#select-jobs-and-cronjobs) shows the selection, and [ci.md](ci.md#run-jobs-and-cronjobs-with-argo-cd) lists what each Argo CD sync option does to a changed Job. Only Argo CD 3.6.3 was tested; Flux is unverified.
 - **End-to-end test**: `hack/e2e/kind.sh` now passes eight cases, adding `job` and `cronjob`. The Job and CronJob run `public.ecr.aws/docker/library/redis:8.10.1-alpine` with `imagePullPolicy: Never`, so the image must already be on the node. The script never pulls it; [CONTRIBUTING](../CONTRIBUTING.md#running-the-e2e-test) has the load command.
@@ -45,7 +45,7 @@ The alert flow has no end-to-end test: the kind cluster has no PrometheusRule CR
 
 ## Next
 
-1. Merge #44, then release v0.2.0.
+1. Release v0.2.0.
 2. Ship [v0.1.x](https://github.com/ngdmquannn/configupdater/milestone/3) patches:
    - [#9](https://github.com/ngdmquannn/configupdater/issues/9): `configKey`, a problem for AppConfig keys no target selects, and a typed flag schema checked by `render --schema`, each needing a decision record
    - [#5](https://github.com/ngdmquannn/configupdater/issues/5): a command that checks rendered manifests against the flag schema; decision 0003 names it as the place to revisit warnings about how a selected Job will sync
