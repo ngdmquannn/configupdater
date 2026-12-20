@@ -30,6 +30,12 @@ case $1 in
 esac
 EOF
 chmod +x "$t/cu/configupdater"
+cat >"$t/cu/promtool" <<'EOF'
+#!/bin/sh
+echo "promtool $*" >>"$STUB_REGISTRY/log"
+case $4 in "${RULE_FILE-}") exit "${STUB_PROMTOOL_OUT_RC:-0}" ;; *) exit "${STUB_PROMTOOL_IN_RC:-0}" ;; esac
+EOF
+chmod +x "$t/cu/promtool"
 # isolate_git keeps the developer's repository and settings out of reach.
 # A Git hook, such as pre-commit running hack/verify.sh, exports GIT_DIR and
 # GIT_INDEX_FILE for the real repository, so drop every GIT_ variable and
@@ -214,6 +220,36 @@ want_out "SEQ=10"
 want_log "configupdater render-alerts --config $t/cu.yaml --gitops $t/gitops --source $alr:dev-10-bbbbbbb --digest $(digest "$alr:dev-10-bbbbbbb") --rule-file $t/rules.yaml "
 no_log "configupdater lint"
 no_log "configupdater render "
+# promtool checks the developer's file, unwrapped, then the rendered one.
+calls=$(sed -n -e 's/^\(promtool check rules --lint-fatal\) .*\/\([^/ ]*\)$/\1 \2/p' \
+  -e 's/^\(configupdater render-alerts\) .*\/\([^/ ]*\)$/\1 \2/p' "$STUB_REGISTRY/log")
+[ "$calls" = "$(printf '%s\n' 'promtool check rules --lint-fatal alert-rules.yaml' 'configupdater render-alerts alert-rules.yaml' 'promtool check rules --lint-fatal rules.yaml')" ] ||
+  bad "calls: $calls"
+
+start "render alerts stops when promtool rejects the developer's file"
+push_alerts dev-1-aaaaaaa
+export STUB_PROMTOOL_IN_RC=1
+render_alerts dev "$t/gitops" "$t/cu.yaml"
+unset STUB_PROMTOOL_IN_RC
+want_rc 1
+no_log "configupdater render-alerts"
+
+start "render alerts fails when promtool rejects the rendered file"
+push_alerts dev-1-aaaaaaa
+export STUB_PROMTOOL_OUT_RC=1
+render_alerts dev "$t/gitops" "$t/cu.yaml"
+unset STUB_PROMTOOL_OUT_RC
+want_rc 1
+want_log "configupdater render-alerts"
+case $out in *TAG=*) bad "printed TAG= after promtool failed" ;; esac
+
+start "render alerts needs promtool"
+push_alerts dev-1-aaaaaaa
+mkdir -p "$t/cu-only" && ln -sf "$t/cu/configupdater" "$t/cu-only/configupdater"
+out=$(PATH="$t/bin:$t/cu-only" RENDER_KIND=alerts RULE_FILE="$t/rules.yaml" sh "$root/examples/ci/render-newest.sh" "$alr" dev "$t/gitops" "$t/cu.yaml" 2>&1); rc=$?
+want_rc 2
+want_out "promtool not found"
+no_log "repo-tags"
 
 start "render alerts needs alert-rules.yaml in the artifact"
 mkdir -p "$t/src" && echo 'kind: AppConfig' >"$t/src/app-config.yaml"

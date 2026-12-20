@@ -24,8 +24,10 @@
 # alert-rules.yaml, pushed with artifact type
 # application/vnd.ngdmquannn.configupdater.alertrules.v1+yaml, and the
 # script runs configupdater render-alerts with --rule-file RULE_FILE, never
-# lint. RULE_FILE is where the rule file for promtool goes. RENDER_KIND
-# defaults to config.
+# lint. promtool check rules --lint-fatal checks the developer's file before
+# render-alerts, so an expression that only parses inside the namespace
+# scope never renders, and RULE_FILE, the rendered rules, after it.
+# RENDER_KIND defaults to config.
 #
 # Two tags with the highest seq fail the job; publish a higher seq to go on.
 # A tie below it doesn't matter. One tag with a huge seq pins the
@@ -33,7 +35,7 @@
 # same seq that publish-oci.sh pushed.
 #
 # Exit status: 0 rendered, 1 a problem with the configuration (no matching
-# tag, two tags with the highest seq, lint or render problems), 2 a usage,
+# tag, two tags with the highest seq, lint, render or promtool problems), 2 a usage,
 # registry or I/O error.
 #
 # ORAS_FLAGS holds extra oras options, split on spaces: --plain-http for a
@@ -41,7 +43,8 @@
 # DOCKER_CONFIG at a directory whose config.json holds a pull credential,
 # and log in with push access only after it, for publish-oci.sh.
 #
-# Needs oras 1.1 or later, configupdater, sed, sort and mktemp. See decision
+# Needs oras 1.1 or later, configupdater, sed, sort and mktemp, and for
+# alerts promtool from the Prometheus release your cluster runs. See decision
 # 0002; the controller replaces this script.
 set -eu
 export LC_ALL=C
@@ -58,7 +61,9 @@ case ${RENDER_KIND:-config} in
     ;;
   *) err "RENDER_KIND must be config or alerts"; exit 2 ;;
 esac
-for t in oras configupdater sed sort mktemp; do
+tools="oras configupdater sed sort mktemp"
+[ "$kind" = config ] || tools="$tools promtool"
+for t in $tools; do
   command -v "$t" >/dev/null || { err "$t not found"; exit 2; }
 done
 
@@ -114,8 +119,10 @@ configupdater version >&2 || true
 # configupdater exits 0, 1 or 2; exit passes its status on. render-alerts
 # applies every check itself; lint knows only AppConfig files.
 if [ "$kind" = alerts ]; then
+  promtool check rules --lint-fatal "$file" || { err "promtool rejects $config_repo:$tag"; exit 1; }
   configupdater render-alerts --config "$cu_file" --gitops "$gitops_dir" \
     --source "$config_repo:$tag" --digest "$digest" --rule-file "$rule_file" "$file" || exit
+  promtool check rules --lint-fatal "$rule_file" || { err "promtool rejects the rendered rules"; exit 1; }
 else
   configupdater lint "$file" || exit
   configupdater render --config "$cu_file" --gitops "$gitops_dir" \
