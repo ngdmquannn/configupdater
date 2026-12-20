@@ -1,13 +1,13 @@
 # Render in CI and publish to Argo CD
 
-v0.1.0 has no controller, so you run ConfigUpdater from a CI job instead. The job picks the newest `app-config.yaml` from your registry, runs `configupdater lint` and `configupdater render`, and publishes the result: as an OCI artifact that Argo CD syncs, or as a merge request against your GitOps repository. This page shows how to set up that job, point Argo CD at the artifact, read the job log, run Kubernetes Jobs and CronJobs under Argo CD, and render alert rules in GitLab CI. [Decision 0002](decisions/0002-render-in-ci.md) records why v0.1.0 works this way and what it gives up.
+v0.1.0 has no controller, so you run ConfigUpdater from a CI job instead. The job picks the newest `app-config.yaml` from your registry, runs `configupdater lint` and `configupdater render` (for alert rules, `promtool`, `configupdater render-alerts` and `promtool` again), and publishes the result: as an OCI artifact that Argo CD syncs, or as a merge request against your GitOps repository. This page shows how to set up that job, point Argo CD at the artifact, read the job log, run Kubernetes Jobs and CronJobs under Argo CD, and render alert rules in GitLab CI. [Decision 0002](decisions/0002-render-in-ci.md) records why v0.1.0 works this way and what it gives up.
 
 ## How the job works
 
 Every run does the same four steps:
 
 1. [`render-newest.sh`](../examples/ci/render-newest.sh) lists the AppConfig tags that match `^<env>-[0-9]{1,18}-[0-9a-f]{7,40}$` and picks the highest `seq`, compared as a number. A tag pushed late by a slow pipeline never wins over a higher `seq`. It doesn't read `spec.source.tagPattern`.
-2. It pulls that tag by digest and runs `configupdater lint`, then `configupdater render --source "$CONFIG_REPO:<tag>" --digest <digest>`. Render applies the policy and every [check](render.md#what-render-checks), and writes `app-config/` into the checkout.
+2. It pulls that tag by digest and runs `configupdater lint`, then `configupdater render --source "$CONFIG_REPO:<tag>" --digest <digest>`. Render applies the policy and every [check](render.md#what-render-checks), and writes `app-config/` into the checkout. For alert rules, `RENDER_KIND=alerts` runs `promtool`, then `configupdater render-alerts`, then `promtool` on the rendered rules instead, as [Render alert rules in GitLab CI](#render-alert-rules-in-gitlab-ci) shows.
 3. The job publishes the checkout in one of two flavors.
 4. If the result equals what's already published, the job publishes nothing.
 
@@ -46,7 +46,7 @@ You need three repositories: the configuration repository your application pipel
 
 - **Configuration repository** (`registry.example.com/shop/api-config`): turn on tag immutability. `CONFIG_REPO` must equal the ConfigUpdater's `spec.source.repository`, or `render --check` later reports `out of date (header names another source)`.
 - **Publish repository** (`registry.example.com/shop/deploy`): holds deploy trees and nothing else. Turn on tag immutability for every tag except `MOVING_TAG`, and give push access to the publish job's credential only. Anyone holding this push credential can publish any manifest, such as a new image or a privileged pod. That skips render, and Argo CD syncs it.
-- **GitOps repository**: copy both scripts into it as `ci/render-newest.sh` and `ci/publish-oci.sh`. Keep each ConfigUpdater file outside every overlay, such as `configupdater/dev.yaml`.
+- **GitOps repository**: copy the five scripts from `examples/ci` into its `ci/` directory: `render-newest.sh`, `publish-oci.sh`, `propose-mr.sh`, `check-alerts-mr.sh` and `check-bot-mr.sh`, and merge them before you add the jobs. A team that publishes only OCI artifacts, with no merge requests and no alert jobs, needs only `render-newest.sh` and `publish-oci.sh`. With the `gitlab-render.yml` jobs, `alerts-bot-check` runs in every merge request pipeline and fails while `ci/check-bot-mr.sh` is missing from the target branch. Keep each ConfigUpdater file outside every overlay, such as `configupdater/dev.yaml`.
 
 ### Scope the credentials
 
@@ -111,7 +111,7 @@ In git mode, the default, `publish-oci.sh` publishes only when the checkout is t
 publish-oci: HEAD isn't on PUBLISH_BRANCH main; run this job in a branch pipeline (or fetch more history)
 ```
 
-The same line appears when the job runs on a merge request's merge commit or on another branch. The example jobs never run in merge request pipelines.
+The same line appears when the job runs on a merge request's merge commit or on another branch. The render, publish and propose jobs never run in merge request pipelines. Only `alerts-mr-check` and `alerts-bot-check` do, and the `workflow:` rule runs no branch pipeline at all for `configupdater/*` and `configupdater-alerts/*`.
 
 The artifact holds the files Git tracks, as committed, plus the files render writes: `**/app-config/kustomization.yaml` and `**/app-config/[!.]*.patch.yaml`, unless `.gitignore` excludes them. No other untracked file ships, so a `.netrc` or a stray YAML file in the checkout stays out.
 
@@ -262,7 +262,7 @@ The lines have the same form as [`lint`](lint.md#read-the-output) and [`render`]
 | Status | Meaning | What the job does |
 |---|---|---|
 | 0 | Rendered | Goes on to publish. |
-| 1 | A problem with the configuration: no matching tag, two tags with the highest `seq`, an artifact without `app-config.yaml`, or lint or render problems | Fails. Nothing is published. |
+| 1 | A problem with the configuration: no matching tag, two tags with the highest `seq`, an artifact without `app-config.yaml`, or lint or render problems. With `RENDER_KIND=alerts`: an artifact without `alert-rules.yaml`, a file over 64 KiB (`render-newest: registry.example.com/shop/checkout-alerts:prod-16-1f2e3d4c: alert-rules.yaml is larger than 65536 bytes`), `promtool` rejecting the developer's file or the rendered rules, or `render-alerts` problems | Fails. Nothing is published. |
 | 2 | A usage, registry or I/O error, such as `render-newest: can't list the tags of registry.example.com/game/arena-config` | Fails. Retry once the registry is reachable. |
 
 Two tags with the same highest `seq` fail every run until someone pushes a higher one:
