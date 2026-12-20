@@ -52,6 +52,12 @@ func TestCheckExprRejects(t *testing.T) {
 		`max_over_time(up[1h:10s])`:             "subquery [1h:10s] needs a resolution of at least 1m",
 		`up[5m+1m]`:                             "range [5m+1m] must be a duration such as [5m] or [1h:1m]",
 		`up[]`:                                  "range [] must be a duration such as [5m] or [1h:1m]",
+		// Prometheus ends a comment at \r too, so the ) after it is live.
+		"up # x\r) or (vector(0)": "expr has unbalanced parentheses",
+		// Prometheus ends a quoted string at a newline.
+		"up{a=\"b\n)\"}":   "expr has an unterminated string",
+		"up{a='b\n)'}":     "expr has an unterminated string",
+		"up{a=\"b\\\n)\"}": "expr has an unterminated string",
 	} {
 		err := checkExpr(expr, week)
 		if err == nil || !strings.Contains(err.Error(), want) {

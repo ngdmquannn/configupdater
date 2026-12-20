@@ -33,7 +33,8 @@ func checkExpr(expr, maxRange string) error {
 		c := expr[i]
 		switch {
 		case c == '#':
-			for i < len(expr) && expr[i] != '\n' {
+			// Like Prometheus, a comment ends at \r as well as \n.
+			for i+1 < len(expr) && expr[i+1] != '\n' && expr[i+1] != '\r' {
 				i++
 			}
 		case c == '"' || c == '\'' || c == '`':
@@ -94,12 +95,18 @@ func checkExpr(expr, maxRange string) error {
 
 // skipString returns the index of the quote that closes the string starting
 // at i. Backslash escapes count in "..." and '...' strings, not in `...`.
+// Like Prometheus, only a backtick string may span lines.
 func skipString(expr string, i int) (int, error) {
 	quote := expr[i]
 	for j := i + 1; j < len(expr); j++ {
 		switch {
 		case expr[j] == '\\' && quote != '`':
-			j++
+			j++ // an escaped newline is still a newline
+			if j < len(expr) && expr[j] == '\n' {
+				return 0, errors.New("expr has an unterminated string")
+			}
+		case expr[j] == '\n' && quote != '`':
+			return 0, errors.New("expr has an unterminated string")
 		case expr[j] == quote:
 			return j, nil
 		}
