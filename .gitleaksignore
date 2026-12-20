@@ -1,0 +1,5 @@
+# An example image tag in a job log in docs/ci.md, not a secret: the
+# generic-api-key rule read the repository name "api-alerts" and the tag
+# after it as a key. A later commit renamed the example repository; the
+# pushed commit can't be rewritten.
+45da06e42683c1d6b87f2e632ca8af6469dec9ee:docs/ci.md:generic-api-key:411

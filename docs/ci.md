@@ -336,7 +336,7 @@ Mark every variable protected and every credential masked. In the application pr
 
 | Variable | Value |
 |---|---|
-| `ALERTS_REPO` | OCI repository for the rule file, separate from `CONFIG_REPO`, with tag immutability on: `registry.example.com/shop/api-alerts` |
+| `ALERTS_REPO` | OCI repository for the rule file, separate from `CONFIG_REPO`, with tag immutability on: `registry.example.com/shop/checkout-alerts` |
 | `ALERTS_REGISTRY_USER`, `ALERTS_REGISTRY_PASSWORD` | Push access to `ALERTS_REPO` only |
 
 In the GitOps project:
@@ -389,7 +389,7 @@ The check jobs read their scripts from the target branch, so the scripts land fi
 The render job of a rule file that passes, run with the stand-in registry from `test/ci-scripts` and promtool 3.17.0. The `configupdater version` line is left out, and `<tmp>` is the job's temporary directory:
 
 ```text
-render-newest: rendering registry.example.com/api/api-alerts:prod-12-5b6c2d01 (sha256:...)
+render-newest: rendering registry.example.com/shop/checkout-alerts:prod-12-5b6c2d01 (sha256:...)
 Checking <tmp>/pull/alert-rules.yaml
   SUCCESS: 3 rules found
 
@@ -408,7 +408,7 @@ A PromQL syntax error stops at the first `promtool`, before `render-alerts` runs
 Checking <tmp>/pull/alert-rules.yaml
   FAILED:
 <tmp>/pull/alert-rules.yaml: 13:15: group "api-alerts", rule 1, "ApiErrorRateHigh": could not parse expression: 1:82: parse error: unexpected end of input
-render-newest: promtool rejects registry.example.com/api/api-alerts:prod-15-1f2e3d4c
+render-newest: promtool rejects registry.example.com/shop/checkout-alerts:prod-15-1f2e3d4c
 ```
 
 A policy problem stops at `render-alerts`, in the form [Run render-alerts](alerts.md#run-render-alerts) shows:
