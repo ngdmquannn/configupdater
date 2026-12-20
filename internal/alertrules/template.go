@@ -13,18 +13,28 @@ import (
 const templateDefs = "{{$labels := .Labels}}{{$externalLabels := .ExternalLabels}}{{$externalURL := .ExternalURL}}{{$value := .Value}}"
 
 // templateFuncs are the functions an annotation may call: Prometheus's
-// template functions without query and tmpl, and Go's builtins without
-// call, print and println. The parser only checks that a name is present.
-var templateFuncs = func() map[string]any {
+// template functions without query and tmpl and the ones that only serve
+// their results (args, first, label, value, strvalue, sortByLabel), and
+// Go's builtins without call, print and println. The parser only checks
+// that a name is present.
+var templateFuncs = funcSet(`humanize humanize1024 humanizeDuration humanizePercentage humanizeTimestamp
+	toTime title toUpper toLower match reReplaceAll safeHtml pathPrefix externalURL graphLink tableLink
+	parseDuration stripPort stripDomain now and or not len index slice printf eq ne lt le gt ge html js urlquery`)
+
+// scalarFuncs return a string, a number or a bool, never a value that
+// holds the dot. Only they may appear in the pipeline of an if or a with,
+// whose dot would otherwise grow with every level of nesting.
+var scalarFuncs = funcSet(`humanize humanize1024 humanizeDuration humanizePercentage humanizeTimestamp
+	title toUpper toLower match reReplaceAll safeHtml pathPrefix externalURL graphLink tableLink
+	parseDuration stripPort stripDomain now not len printf eq ne lt le gt ge html js urlquery`)
+
+func funcSet(names string) map[string]any {
 	m := map[string]any{}
-	for _, name := range strings.Fields(`humanize humanize1024 humanizeDuration humanizePercentage humanizeTimestamp
-		toTime title toUpper toLower match reReplaceAll safeHtml label value sortByLabel first strvalue args
-		pathPrefix externalURL graphLink tableLink parseDuration stripPort stripDomain now
-		and or not len index slice printf eq ne lt le gt ge html js urlquery`) {
+	for _, name := range strings.Fields(names) {
 		m[name] = true
 	}
 	return m
-}()
+}
 
 // growing are the functions whose output can be several times longer than
 // their input. Fed into each other, through a pipeline or the dot of a
@@ -75,7 +85,7 @@ func checkNode(n parse.Node) error {
 	case *parse.TextNode, *parse.CommentNode:
 		return nil
 	case *parse.ActionNode:
-		return checkPipe(n.Pipe, false)
+		return checkPipe(n.Pipe, false, false)
 	case *parse.IfNode:
 		return checkBranch(&n.BranchNode, false)
 	case *parse.WithNode:
@@ -92,7 +102,7 @@ func checkNode(n parse.Node) error {
 }
 
 func checkBranch(b *parse.BranchNode, with bool) error {
-	if err := checkPipe(b.Pipe, with); err != nil {
+	if err := checkPipe(b.Pipe, true, with); err != nil {
 		return err
 	}
 	if err := checkNode(b.List); err != nil {
@@ -104,7 +114,9 @@ func checkBranch(b *parse.BranchNode, with bool) error {
 	return nil
 }
 
-func checkPipe(p *parse.PipeNode, with bool) error {
+// checkPipe checks a pipeline. branch is true for the pipeline of an if or
+// a with, and with for a with.
+func checkPipe(p *parse.PipeNode, branch, with bool) error {
 	if len(p.Decl) > 0 || p.IsAssign {
 		return errors.New("variable declarations and assignments are not allowed")
 	}
@@ -113,6 +125,11 @@ func checkPipe(p *parse.PipeNode, with bool) error {
 		name, err := checkCommand(c)
 		if err != nil {
 			return err
+		}
+		if branch {
+			if err := checkBranchCommand(name, c); err != nil {
+				return err
+			}
 		}
 		if growing[name] {
 			n++
@@ -125,6 +142,23 @@ func checkPipe(p *parse.PipeNode, with bool) error {
 		return errors.New("a pipeline may call only one of printf, reReplaceAll, html, js, urlquery, graphLink and tableLink")
 	}
 	return nil
+}
+
+// checkBranchCommand allows, in the pipeline of an if or a with, only a
+// field or variable access, a constant, or a call to a function in
+// scalarFuncs.
+func checkBranchCommand(name string, c *parse.CommandNode) error {
+	if name != "" {
+		if scalarFuncs[name] == nil {
+			return fmt.Errorf("if and with may not call %s; it doesn't return a string or a number", name)
+		}
+		return nil
+	}
+	switch c.Args[0].(type) {
+	case *parse.FieldNode, *parse.VariableNode, *parse.StringNode, *parse.NumberNode, *parse.BoolNode:
+		return nil
+	}
+	return fmt.Errorf("if and with may not take %s", c.Args[0])
 }
 
 // checkCommand checks one command of a pipeline and returns the function

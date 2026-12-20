@@ -2,6 +2,7 @@ package alertrules
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"text/template"
 )
@@ -44,6 +45,21 @@ func TestTemplateRejectsAmplifiers(t *testing.T) {
 		`{{ $labels.x | js | js | js | js }}`,
 		`{{ $labels.x | printf "%x" | printf "%x" }}`,
 		`{{ with printf "%x" $labels.x }}{{ printf "%x" . }}{{ end }}`,
+		// args builds a map holding the dot; with re-binds the dot to it, so
+		// 34 levels print 4^34 copies of the alert data.
+		strings.Repeat(`{{with args . . . .}}`, 34) + `{{.}}` + strings.Repeat(`{{end}}`, 34),
+		`{{ sortByLabel "x" . }}`,
+		`{{ first . }}`,
+		`{{ label "x" . }}`,
+		`{{ value . }}`,
+		`{{ strvalue . }}`,
+		// with and if take only field accesses and calls returning a scalar.
+		`{{ with and . . }}{{ . }}{{ end }}`,
+		`{{ with or $labels $labels }}{{ . }}{{ end }}`,
+		`{{ with index $labels "pod" }}{{ . }}{{ end }}`,
+		`{{ with slice $labels.pod 1 }}{{ . }}{{ end }}`,
+		`{{ with toTime 1 }}{{ . }}{{ end }}`,
+		`{{ if and $labels.a $labels.b }}x{{ end }}`,
 	} {
 		if vs := secCheck(t, func(r *Rule) { r.Annotations["description"] = b }); len(vs) == 0 {
 			t.Errorf("Check accepted amplifying annotation %q", b)
@@ -71,6 +87,10 @@ func TestTemplateAcceptsCommonAnnotations(t *testing.T) {
 		`{{ printf "%5.1f%%" $value }}`,
 		`{{/* a comment */}}plain text`,
 		`{{ index $labels "pod" }} and {{ len $labels }}`,
+		`{{ with humanize $value }}{{ . }}{{ end }}`,
+		`{{ with $labels.pod | toUpper }}{{ . }}{{ end }}`,
+		`{{ if match "^api" $labels.job }}api{{ end }}`,
+		`{{ if ne $labels.job "batch" }}x{{ end }}`,
 	} {
 		if vs := secCheck(t, func(r *Rule) { r.Annotations["description"] = text }); len(vs) != 0 {
 			t.Errorf("annotation %q: Check = %v, want no violations", text, vs)
