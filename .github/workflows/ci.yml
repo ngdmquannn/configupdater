@@ -67,12 +67,15 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # The same steps as the Release workflow runs before goreleaser.
+      - run: go test ./...
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Install syft
         run: |
           hack/install-syft.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       # goreleaser refuses a dirty tree on a tag but not with --snapshot, so
-      # check it here, after the same setup steps as the Release workflow.
+      # check here that none of the steps above left a file in the checkout.
       - name: Check that the setup steps left the tree clean
         run: |
           git status --porcelain | tee "$RUNNER_TEMP/dirty"
