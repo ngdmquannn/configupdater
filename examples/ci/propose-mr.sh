@@ -20,8 +20,13 @@
 #   - config: **/app-config/kustomization.yaml, **/app-config/[!.]*.patch.yaml
 #   - alerts: **/app-alerts/kustomization.yaml, **/app-alerts/prometheusrule.yaml
 # It refuses, with exit status 1, a commit that changes anything else: a
-# path outside that list, a file that isn't a regular file, or for alerts a
-# deleted file. Nothing changed: it proposes nothing and exits 0.
+# path outside that list, a file that isn't a regular file, or a deleted
+# file other than a config patch, which render removes when it's stale.
+# Nothing changed: it proposes nothing and exits 0.
+#
+# For alerts, CU_FILE names the ConfigUpdater file in the checkout, and the
+# commit must also pass check-alerts-mr.sh, which sits next to this script:
+# the alerts-mr-check checks, against CU_FILE as committed in HEAD.
 #
 # The commit and the merge request title are "config(NAME): TAG" or
 # "alerts(NAME): TAG". The branch is configupdater/NAME or
@@ -36,7 +41,7 @@
 # set, a credential helper reads it from the environment, so the token never
 # shows up in a URL or an argument list. Serialize jobs per environment.
 #
-# AUTO_MERGE=1, for alerts only, asks GitLab to merge once the merge
+# AUTO_MERGE=1, for alerts only (0 or unset is off), asks GitLab to merge once the merge
 # request's pipeline succeeds (decision 0005); with config it exits 2.
 # Before pushing, it reads the GitOps project from the GitLab API,
 # CI_API_V4_URL/projects/GITOPS_PROJECT_ID, with GITOPS_API_TOKEN (scope
@@ -67,19 +72,26 @@ case $kind in
   config)
     prefix=configupdater label=AppConfig
     specs=':(glob)**/app-config/kustomization.yaml :(glob)**/app-config/[!.]*.patch.yaml'
-    # A deletion (new mode 000000) is allowed: render removes stale patches.
-    allowed="^:[0-7]{6} (100644|000000) [0-9a-f]+ [0-9a-f]+ [ADM]	${dir}app-config/(kustomization|[A-Za-z0-9_-][A-Za-z0-9._-]*\\.patch)\\.yaml\$"
+    # Deleting a patch (new mode 000000) is allowed: render removes stale
+    # patches.
+    patch='[A-Za-z0-9_-][A-Za-z0-9._-]*\.patch\.yaml'
+    allowed="^:[0-7]{6} 100644 [0-9a-f]+ [0-9a-f]+ [AM]	${dir}app-config/(kustomization\\.yaml|$patch)\$"
+    allowed="$allowed|^:[0-7]{6} 000000 [0-9a-f]+ [0-9a-f]+ D	${dir}app-config/$patch\$"
     ;;
   alerts)
     prefix=configupdater-alerts label="Alert rules"
     specs=':(glob)**/app-alerts/kustomization.yaml :(glob)**/app-alerts/prometheusrule.yaml'
     allowed="^:[0-7]{6} 100644 [0-9a-f]+ [0-9a-f]+ [AM]	${dir}app-alerts/(kustomization|prometheusrule)\\.yaml\$"
+    cu_file=${CU_FILE-}
+    case $cu_file in '' | -* | /*) err "set CU_FILE to the ConfigUpdater file, a path in the checkout"; exit 2 ;; esac
+    case $0 in */*) here=${0%/*} ;; *) here=. ;; esac
+    [ -f "$here/check-alerts-mr.sh" ] || { err "check-alerts-mr.sh isn't next to propose-mr.sh"; exit 2; }
     ;;
   *) err "KIND must be config or alerts"; exit 2 ;;
 esac
 tools="git sed sort mktemp"
 case ${AUTO_MERGE-} in
-  "") auto=0 ;;
+  "" | 0) auto=0 ;;
   1)
     auto=1 tools="$tools curl tr"
     [ "$kind" = alerts ] || { err "AUTO_MERGE is for alerts only; a person merges every config merge request"; exit 2; }
@@ -93,7 +105,7 @@ case ${AUTO_MERGE-} in
     case ${GITOPS_PROJECT_ID-} in '' | *[!0-9]*) err "AUTO_MERGE needs GITOPS_PROJECT_ID, the numeric ID of the GitOps project"; exit 2 ;; esac
     [ -n "${GITOPS_API_TOKEN-}" ] || { err "AUTO_MERGE needs GITOPS_API_TOKEN, a token with scope read_api"; exit 2; }
     ;;
-  *) err "AUTO_MERGE must be 1 or unset"; exit 2 ;;
+  *) err "AUTO_MERGE must be 0, 1 or unset"; exit 2 ;;
 esac
 for t in $tools; do
   command -v "$t" >/dev/null || { err "$t not found"; exit 2; }
@@ -165,6 +177,14 @@ if [ -s "$work/refused" ]; then
   exit 1
 fi
 
+commit=$(GIT_AUTHOR_NAME=ConfigUpdater GIT_AUTHOR_EMAIL=configupdater@git.example.com \
+  GIT_COMMITTER_NAME=ConfigUpdater GIT_COMMITTER_EMAIL=configupdater@git.example.com \
+  g commit-tree "$tree" -p "$head" -m "$title") || { err "can't commit"; exit 2; }
+
+# An alert commit may merge without review: run the checks its merge
+# request pipeline runs. check-alerts-mr.sh exits 1 or 2, like this script.
+[ "$kind" = config ] || sh "$here/check-alerts-mr.sh" "$gitops_dir" "$cu_file" "$head" "$commit" >/dev/null || exit
+
 # The proposal branch, if any: never replace a higher seq.
 prev=$(g ls-remote --heads origin "refs/heads/$branch") || { err "can't list $branch on origin"; exit 2; }
 prev=${prev%%[!0-9a-f]*}
@@ -186,10 +206,6 @@ if [ -n "$prev" ]; then
     exit 0
   fi
 fi
-
-commit=$(GIT_AUTHOR_NAME=ConfigUpdater GIT_AUTHOR_EMAIL=configupdater@git.example.com \
-  GIT_COMMITTER_NAME=ConfigUpdater GIT_COMMITTER_EMAIL=configupdater@git.example.com \
-  g commit-tree "$tree" -p "$head" -m "$title") || { err "can't commit"; exit 2; }
 
 # Generated text only. git push -o rejects a newline, but GitLab turns a
 # literal \n in the description into one.
