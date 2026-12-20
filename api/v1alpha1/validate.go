@@ -12,7 +12,10 @@ import (
 	"github.com/ngdmquannn/configupdater/internal/names"
 )
 
-var workloadKinds = []string{"Deployment", "StatefulSet", "DaemonSet", "Rollout"}
+var workloadKinds = []string{"Deployment", "StatefulSet", "DaemonSet", "Rollout", "Job", "CronJob"}
+
+// WorkloadKinds returns the kinds a target's workloads may select.
+func WorkloadKinds() []string { return slices.Clone(workloadKinds) }
 
 // Validate checks the spec rules from the proposal's API section. The error
 // has one line per problem.

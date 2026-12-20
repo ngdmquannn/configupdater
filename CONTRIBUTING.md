@@ -21,7 +21,7 @@ For anything larger than a typo, open an issue before you send a pull request. T
 hack/e2e/kind.sh run
 ```
 
-The script builds the CLI for the node, pushes `test/e2e/gitops` as an OCI artifact, and waits until Argo CD syncs it and the Deployment runs with `--v=2`. Its AppProject allows only the run's `gitops` repository, and a `repository` Secret holds the settings for that URL. Setup also checks that the AppProject refuses an Application for the run's `app-config` repository. Then it runs the cases in order, each from the state the one before left:
+The script builds the CLI for the node, pushes `test/e2e/gitops` as an OCI artifact, and waits until Argo CD syncs it and the Deployment runs with `--v=2`. The Job must complete and log `args: --v=2`. The app must be Healthy while the CronJob hasn't run yet. The Job carries `argocd.argoproj.io/sync-options: Force=true`, so Argo CD re-creates it whenever its arguments change. Its AppProject allows only the run's `gitops` repository, and a `repository` Secret holds the settings for that URL. Setup also checks that the AppProject refuses an Application for the run's `app-config` repository. Then it runs the cases in order, each from the state the one before left:
 
 - **`publish`**: pushes `test/e2e/app-config/v1.yaml` as AppConfig `dev-1-<rev>`, then runs `examples/ci/render-newest.sh` and `examples/ci/publish-oci.sh` in the node. Once Argo CD syncs the new digest, the Deployment and its newest pod must run with `--e2e-message=v1`. The published tree must have no `.git` and pass `configupdater render --check` without flags.
 - **`update`**: does the same with `v2.yaml` as `dev-2-<rev>` and expects `--e2e-message=v2`.
@@ -29,6 +29,15 @@ The script builds the CLI for the node, pushes `test/e2e/gitops` as an OCI artif
 - **`unchanged`**: runs both scripts again with no new AppConfig. `publish-oci.sh` must print `already holds this tree; nothing pushed`, and the gitops tags and the `dev` digest stay the same.
 - **`ordering`**: pushes seqs 9 and 10, then a late `dev-3-3333333`. The job must render `dev-10-<rev>` and roll out `--e2e-message=v1`. Then it renders the late seq 3 and runs `publish-oci.sh` with `TAG_SEQ` 3, which must leave `dev` on seq 10.
 - **`tie`**: pushes `dev-11-1111111` and `dev-11-2222222`. `render-newest.sh` must exit 1 and nothing publishes. Then `dev-12-<rev>` rolls forward.
+- **`job`**: publishes `dev-13-<rev>` with whichever of `v1.yaml` and `v2.yaml` changes the Job's args. Argo CD must re-create the Job with a new uid, and it must complete and log `args: --v=2 --e2e-message=v1` (or `v2`). Then it starts a sync operation without a change, and the same Job must stay in place.
+- **`cronjob`**: publishes `v2.yaml` as `dev-14-<rev>`, so the CronJob's template must carry `--e2e-message=v2`. The CronJob doesn't fire during a run, so the case starts Job `configupdater-e2e-cron-14` from it with `kubectl create job --from`. That Job must log `args: --v=2 --e2e-message=v2`.
+
+The base tree also holds a Job and a CronJob that print their arguments. They run `public.ecr.aws/docker/library/redis:8.10.1-alpine` with `imagePullPolicy: Never`, so the image must already be on the node. The script never pulls it; on a fresh cluster, load it once:
+
+```sh
+docker pull public.ecr.aws/docker/library/redis:8.10.1-alpine
+kind load docker-image public.ecr.aws/docker/library/redis:8.10.1-alpine --name argo-oci-test
+```
 
 The node has no `git`, so the cases run `publish-oci.sh` with `PUBLISH_WITHOUT_GIT=1`. The git mode that production uses is covered by `test/ci-scripts/run.sh`, which `hack/verify.sh scripts` runs without a cluster. To add a case, write a `case_<name>` function in the Cases section of `hack/e2e/kind.sh` and add its name to `all_cases`.
 
@@ -38,6 +47,7 @@ Settings are environment variables with defaults, listed at the top of the scrip
 
 - **`E2E_NODE`**: the kind node container, `argo-oci-test-control-plane` by default
 - **`E2E_REGISTRY`**: the registry as the node sees it, `argo-oci-reg:5000` by default
+- **`E2E_JOB_IMAGE`**: an image with `sh` for the Job and CronJob, already on the node, `public.ecr.aws/docker/library/redis:8.10.1-alpine` by default
 - **`E2E_CASES`**: the cases to run after setup, for example `E2E_CASES=""` for setup and cleanup only
 - **`E2E_KEEP`**: set to `1` to leave everything in place for debugging, then run `hack/e2e/kind.sh cleanup`
 

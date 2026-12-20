@@ -17,6 +17,8 @@
 #   E2E_ARGOCD_NS  Argo CD namespace (argocd)
 #   E2E_RUN        run id in repository paths (seconds since the epoch)
 #   E2E_IMAGE      image the Deployment runs (registry.k8s.io/pause:3.10)
+#   E2E_JOB_IMAGE  image with sh the Job and CronJob run; it must already be
+#                  on the node (public.ecr.aws/docker/library/redis:8.10.1-alpine)
 #   E2E_APP_PATH   overlay the Application syncs (dev)
 #   E2E_TIMEOUT    seconds to wait for a sync (300)
 #   E2E_KEEP       1 leaves everything in place for debugging (0)
@@ -32,6 +34,9 @@
 #   unchanged  a second run of the same AppConfig pushes nothing
 #   ordering   seqs 9, 10 and a late 3 render 10; seq 3 never moves dev
 #   tie        two tags with seq 11 are rejected; v2 as seq 12 rolls forward
+#   job        seq 13 changes the args, so Argo CD re-creates and re-runs the
+#              Force Job; a sync operation without a change doesn't re-run it
+#   cronjob    v2 as seq 14 reaches the CronJob's template and the next Job
 # Each case leaves Argo CD synced to a newer seq than it found, so the next
 # can publish. A case that leaves Argo CD unable to sync goes last and says
 # so. Cleanup on exit proves that only names outside this run remain: every
@@ -47,6 +52,7 @@ set -eu
 : "${E2E_ARGOCD_NS:=argocd}"
 : "${E2E_RUN:=$(date +%s)}"
 : "${E2E_IMAGE:=registry.k8s.io/pause:3.10}"
+: "${E2E_JOB_IMAGE:=public.ecr.aws/docker/library/redis:8.10.1-alpine}"
 : "${E2E_APP_PATH:=dev}"
 : "${E2E_TIMEOUT:=300}"
 : "${E2E_KEEP:=0}"
@@ -77,6 +83,26 @@ template() {
     -e "s|__REPO__|$repo|g" -e "s|__APP_PATH__|$E2E_APP_PATH|g" <"$1"
 }
 deploy_field() { kn -n "$E2E_PREFIX" get deployment configupdater-e2e -o "jsonpath=$1"; }
+job_field() { kn -n "$E2E_PREFIX" get job "$1" -o "jsonpath=$2"; }
+cron_field() { kn -n "$E2E_PREFIX" get cronjob configupdater-e2e-cron -o "jsonpath=$1"; }
+job_log() { kn -n "$E2E_PREFIX" logs "job/$1"; }
+# job_done NAME waits up to E2E_TIMEOUT for Job NAME to complete and fails
+# at once if it fails. Argo CD can report the app Healthy before a
+# re-created Job finishes, so cases wait for the Job.
+job_done() {
+  done_deadline=$(($(date +%s) + E2E_TIMEOUT))
+  while :; do
+    job_cond=$(job_field "$1" '{range .status.conditions[?(@.status=="True")]}{.type} {end}' 2>/dev/null) || job_cond=""
+    case " $job_cond " in
+      *" Complete "*) return 0 ;;
+      *" Failed "*)
+        job_field "$1" '{range .status.conditions[*]}{.type}: {.message}{"\n"}{end}' >&2 || true
+        fail "Job $1 failed" ;;
+    esac
+    [ "$(date +%s)" -lt "$done_deadline" ] || fail "Job $1 did not complete within ${E2E_TIMEOUT}s"
+    sleep 1
+  done
+}
 app_state() {
   kn -n "$E2E_ARGOCD_NS" get "$app" "$E2E_PREFIX" -o \
     'jsonpath={.status.sync.status} {.status.sync.revision} {.status.operationState.phase} {.status.health.status}'
@@ -140,6 +166,7 @@ check_settings() {
   matches "$dns" "$E2E_ARGOCD_NS" || fail "E2E_ARGOCD_NS is not a namespace name"
   matches '[0-9]{1,20}' "$E2E_RUN" || fail "E2E_RUN must be digits"
   matches '[A-Za-z0-9][A-Za-z0-9./:@_-]*' "$E2E_IMAGE" || fail "E2E_IMAGE is not an image reference"
+  matches '[A-Za-z0-9][A-Za-z0-9./:@_-]*' "$E2E_JOB_IMAGE" || fail "E2E_JOB_IMAGE is not an image reference"
   matches "$dns" "$E2E_APP_PATH" || fail "E2E_APP_PATH must be one directory name"
   matches '[1-9][0-9]{0,4}' "$E2E_TIMEOUT" || fail "E2E_TIMEOUT must be seconds, without a leading zero"
   matches '[01]' "$E2E_KEEP" || fail "E2E_KEEP must be 0 or 1"
@@ -148,7 +175,7 @@ check_settings() {
 check_prereqs() {
   command -v docker >/dev/null || fail "docker not found on this machine"
   [ "$(docker inspect -f '{{.State.Running}}' "$E2E_NODE" 2>/dev/null)" = true ] || fail "kind node $E2E_NODE is not running"
-  in_node sh -c 'for t in oras kubectl diff sed sort mktemp sha256sum; do
+  in_node sh -c 'for t in oras kubectl crictl diff sed sort mktemp sha256sum; do
     command -v "$t" >/dev/null || { echo "$t not found in the kind node" >&2; exit 1; }; done' || fail "missing tools in the node"
   v=$(in_node oras version | sed -n 's/^Version: *//p')
   case $v in "" | 0.* | 1.[01].*) fail "oras ${v:-unknown} in the node; need 1.2 or later" ;; esac
@@ -158,6 +185,15 @@ check_prereqs() {
     *) fail "unsupported node architecture" ;;
   esac
   kn get namespace "$E2E_ARGOCD_NS" -o name >/dev/null || fail "no namespace $E2E_ARGOCD_NS"
+}
+
+# check_job_image checks that E2E_JOB_IMAGE is on the node: the Job and
+# CronJob use imagePullPolicy: Never, and the e2e never pulls. It assumes a
+# single-node kind cluster, where every pod runs on E2E_NODE. crictl images
+# ignores its filter in some versions, so ask for the one image.
+check_job_image() {
+  img_err=$(in_node crictl inspecti "$E2E_JOB_IMAGE" 2>&1 >/dev/null) ||
+    fail "image $E2E_JOB_IMAGE is not on node $E2E_NODE (${img_err:-crictl inspecti failed}); load it with: docker pull $E2E_JOB_IMAGE && kind load docker-image $E2E_JOB_IMAGE --name ${E2E_NODE%-control-plane}"
 }
 
 # cleanup [earlier] deletes by exact name, waits for each object, and checks
@@ -258,6 +294,8 @@ setup() {
   in_node "$node_dir/configupdater" render -h >/dev/null 2>&1 || fail "configupdater doesn't run in the node"
   in_node sed -i -e "s|__CONFIG_REPO__|$repo/app-config|" "$node_dir/gitops/configupdater/dev.yaml"
   in_node sed -i -e "s|image: registry.k8s.io/pause:3.10|image: $E2E_IMAGE|" "$node_dir/gitops/base/deployment.yaml"
+  in_node sed -i -e "s|image: public.ecr.aws/docker/library/redis:8.10.1-alpine|image: $E2E_JOB_IMAGE|" \
+    "$node_dir/gitops/base/job.yaml" "$node_dir/gitops/base/cronjob.yaml"
 
   # As seq 0, so tag dev points to an immutable tag, as publish-oci.sh needs.
   log "pushing the base tree to $repo/gitops:dev-0-$e2e_rev and tagging it dev"
@@ -277,6 +315,13 @@ setup() {
   kn -n "$E2E_PREFIX" rollout status deployment/configupdater-e2e --timeout=60s >/dev/null || fail "rollout did not finish"
   expect "Deployment args" '["--v=2"]' "$(deploy_field '{.spec.template.spec.containers[?(@.name=="app")].args}')"
   expect "Deployment image" "$E2E_IMAGE" "$(deploy_field '{.spec.template.spec.containers[?(@.name=="app")].image}')"
+  job_done configupdater-e2e-job
+  expect "Job args" '["--v=2"]' "$(job_field configupdater-e2e-job '{.spec.template.spec.containers[?(@.name=="app")].args}')"
+  expect "Job log" "args: --v=2" "$(job_log configupdater-e2e-job)"
+  expect "CronJob args" '["--v=2"]' "$(cron_field '{.spec.jobTemplate.spec.template.spec.containers[?(@.name=="app")].args}')"
+  # wait_synced already saw the app Healthy. Argo CD 3 doesn't keep each
+  # resource's health in the Application, but the app's is the worst of
+  # them, so the CronJob that hasn't run yet doesn't hold it back.
   expect_refused
 }
 
@@ -342,6 +387,32 @@ sync_to() {
   done
   wait_synced "$1" "$sync_deadline"
   kn -n "$E2E_PREFIX" rollout status deployment/configupdater-e2e --timeout=60s >/dev/null || fail "rollout did not finish"
+}
+
+# sync_now DIGEST starts a sync operation on the Application, as the Sync
+# button does, and waits until that operation has succeeded and the app is
+# Synced to DIGEST and Healthy. A refresh alone doesn't sync when nothing
+# changed, so it can't show what a sync does to an unchanged Job.
+sync_now() {
+  now_before=$(kn -n "$E2E_ARGOCD_NS" get "$app" "$E2E_PREFIX" -o 'jsonpath={.status.operationState.startedAt}') ||
+    fail "can't read $app/$E2E_PREFIX"
+  kn -n "$E2E_ARGOCD_NS" patch "$app" "$E2E_PREFIX" --type=merge -p \
+    "{\"operation\":{\"initiatedBy\":{\"username\":\"$label\"},\"sync\":{\"revision\":\"$1\"}}}" >/dev/null
+  now_deadline=$(($(date +%s) + E2E_TIMEOUT))
+  while :; do
+    now_op=$(kn -n "$E2E_ARGOCD_NS" get "$app" "$E2E_PREFIX" \
+      -o 'jsonpath={.status.operationState.startedAt} {.status.operationState.phase}') || fail "can't read $app/$E2E_PREFIX"
+    if [ "${now_op% *}" != "$now_before" ]; then
+      case ${now_op##* } in
+        Succeeded) break ;;
+        Failed | Error) conditions "$app" "$E2E_PREFIX"; fail "the sync started at ${now_op% *} ended ${now_op##* }" ;;
+      esac
+    fi
+    [ "$(date +%s)" -lt "$now_deadline" ] || fail "no sync succeeded within ${E2E_TIMEOUT}s"
+    sleep 1
+  done
+  log "ok: the sync started at ${now_op% *} succeeded"
+  wait_synced "$1" "$now_deadline"
 }
 
 # expect_args JSON checks the Deployment and its newest Running pod.
@@ -445,7 +516,7 @@ render_tag() {
 }
 
 # Cases. Add case_<name> functions here and their names to all_cases.
-all_cases="publish update denied unchanged ordering tie"
+all_cases="publish update denied unchanged ordering tie job cronjob"
 
 # case_publish renders v1 into a checkout that has a .git directory, as a CI
 # checkout does, and publishes it.
@@ -517,6 +588,52 @@ case_tie() {
   publish 12 "$root/test/e2e/app-config/v2.yaml" '["--v=2","--e2e-message=v2"]'
 }
 
+# case_job publishes an AppConfig that changes the args. Argo CD deletes
+# and re-creates the Force=true Job, which runs again with the new args.
+# Then it starts a sync operation without a change, which must leave the
+# finished Job alone. It publishes whichever of v1 and v2 the Job doesn't
+# run, so it works after any case.
+case_job() {
+  job_uid=$(job_field configupdater-e2e-job '{.metadata.uid}')
+  job_msg=v1
+  [ "$(job_field configupdater-e2e-job '{.spec.template.spec.containers[?(@.name=="app")].args}')" != '["--v=2","--e2e-message=v1"]' ] || job_msg=v2
+  publish 13 "$root/test/e2e/app-config/$job_msg.yaml" "[\"--v=2\",\"--e2e-message=$job_msg\"]"
+  # Argo CD can report Healthy before the re-created Job finishes, so wait
+  # for the new uid, then for the Job to complete.
+  job_deadline=$(($(date +%s) + E2E_TIMEOUT))
+  while :; do
+    job_new=$(job_field configupdater-e2e-job '{.metadata.uid}' 2>/dev/null) || job_new=""
+    [ -z "$job_new" ] || [ "$job_new" = "$job_uid" ] || break
+    [ "$(date +%s)" -lt "$job_deadline" ] || fail "Job configupdater-e2e-job was not re-created within ${E2E_TIMEOUT}s"
+    sleep 2
+  done
+  log "ok: Job configupdater-e2e-job was re-created"
+  job_done configupdater-e2e-job
+  expect "Job args" "[\"--v=2\",\"--e2e-message=$job_msg\"]" \
+    "$(job_field configupdater-e2e-job '{.spec.template.spec.containers[?(@.name=="app")].args}')"
+  expect "Job log" "args: --v=2 --e2e-message=$job_msg" "$(job_log configupdater-e2e-job)"
+  sync_now "$digest"
+  expect "Job uid after a sync without a change" "$job_new" "$(job_field configupdater-e2e-job '{.metadata.uid}')"
+  # Client-side apply shows as Update; server-side apply would show Apply.
+  log "Job field managers: $(job_field configupdater-e2e-job '{range .metadata.managedFields[*]}{.manager}/{.operation} {end}')"
+}
+
+# case_cronjob publishes v2. The CronJob's template gets the new args, and a
+# Job started from it now runs with them. The CronJob itself never fires
+# during a run, so the case starts the Job by hand, with the managed-by label.
+case_cronjob() {
+  publish 14 "$root/test/e2e/app-config/v2.yaml" '["--v=2","--e2e-message=v2"]'
+  expect "CronJob args" '["--v=2","--e2e-message=v2"]' \
+    "$(cron_field '{.spec.jobTemplate.spec.template.spec.containers[?(@.name=="app")].args}')"
+  in_node sh -c 'set -eu; k="kubectl --kubeconfig /etc/kubernetes/admin.conf -n $1"
+    $k create job "$2" --from=cronjob/configupdater-e2e-cron --dry-run=client -o yaml |
+      $k label --local -f - app.kubernetes.io/managed-by="$3" -o yaml |
+      $k create -f - >/dev/null' sh "$E2E_PREFIX" configupdater-e2e-cron-14 "$label"
+  log "started Job configupdater-e2e-cron-14 from the CronJob"
+  job_done configupdater-e2e-cron-14
+  expect "Job log" "args: --v=2 --e2e-message=v2" "$(job_log configupdater-e2e-cron-14)"
+}
+
 # is_case NAME: NAME is listed in all_cases and case_NAME is a shell function.
 is_case() {
   matches '[a-z][a-z0-9_]*' "$1" || return 1
@@ -538,6 +655,7 @@ main() {
   done
   command -v go >/dev/null || fail "go not found on this machine"
   check_prereqs
+  check_job_image
   trap on_exit EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM

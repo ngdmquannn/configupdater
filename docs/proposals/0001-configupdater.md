@@ -4,7 +4,7 @@ authors:
   - "@ngdmquannn"
 status: provisional
 creation-date: 2026-12-13
-last-updated: 2026-12-14
+last-updated: 2026-12-20
 api-version: configupdater.ngdmquannn.github.io/v1alpha1
 ---
 
@@ -256,7 +256,7 @@ spec:
 | `policy.allowEnv` / `denyEnv` | []glob | allow required if any env is set | | Env names, matched case-insensitively. |
 | `policy.allowPassthrough` | []glob | no | empty | Names that may be emitted as `NAME=$(NAME)`. Empty means passthrough is disabled. |
 | `targets[].path` | string (glob) | yes | | Directory in the GitOps repository, relative to its root. Each matching directory is handled as its own target, so new directories are picked up automatically. |
-| `targets[].workloads[].kind` | `Deployment` \| `StatefulSet` \| `DaemonSet` \| `Rollout` | yes | | `Rollout` is the Argo Rollouts kind. |
+| `targets[].workloads[].kind` | `Deployment` \| `StatefulSet` \| `DaemonSet` \| `Rollout` \| `Job` \| `CronJob` | yes | | `Rollout` is the Argo Rollouts kind. For `Job` and `CronJob`, see [Rendering and write-back](#rendering-and-write-back) ([decision 0003](../decisions/0003-job-and-cronjob-workloads.md)). |
 | `targets[].workloads[].name` / `nameSelector` | string / glob | exactly one | | Workload selection within the target. |
 | `targets[].workloads[].container` | string | yes | | Container name; also the key in `AppConfig.workloads`. |
 | `targets[].workloads[].render.as` | `Args` \| `Env` | no | `Args` | `Args`: each flag is appended to the container arguments using `argTemplate`. `Env`: flags become env entries and are validated as env names (`allowEnv`/`denyEnv` and the env rules). |
@@ -375,10 +375,19 @@ Failures are all-or-nothing per `ConfigUpdater`, so the target branch always ref
 
 - The controller owns `<dir>/app-config/` and nothing else. The directory is a Kustomize `Component`: a `kustomization.yaml` plus one JSON 6902 patch per workload. The platform team enables it once per overlay with `components: [app-config]`.
 - Writing a Component is one implementation of an internal write-back interface. Writing to Helm values files, planned for `v1beta1`, will be a second one; the reconciliation and validation steps stay the same.
+- Each kind has one containers path: `spec.template.spec.containers`, or `spec.jobTemplate.spec.template.spec.containers` for a `CronJob`. Reading the base manifest, every patch operation and the check after rendering use that path. Only `containers` is patched; init and ephemeral containers are not. A kind without a path is an error.
 - Each patch starts with a `test` operation that pins the container name at the resolved index, followed by `add` operations that append to `args` or `env` (creating the list first when the base has none). If someone reorders containers, the build fails loudly instead of patching the wrong container. Strategic merge is not used because it cannot merge `env` by name on custom resources such as `Rollout`.
 - The tree is rendered from scratch on every reconcile. If the output is byte-identical, nothing is committed.
 - The controller MUST refuse to write through symlinks, MUST refuse target paths that are absolute or contain `..`, and MUST build with remote resources disabled.
 - Commits are authored by a dedicated identity (for example `configupdater[bot]`) and titled `config(<name>): <tag>`.
+
+Jobs and CronJobs ([decision 0003](../decisions/0003-job-and-cronjob-workloads.md)) need care from the GitOps engine, which ConfigUpdater does not configure. Observed with Argo CD 3.6.3 and its default client-side apply (`ServerSideApply=true` was not tested and is expected to fail with `field is immutable` too):
+
+- A Job's pod template is immutable, so the engine has to delete and re-create the Job to apply new arguments. In Argo CD, the Job needs `argocd.argoproj.io/sync-options: Force=true`. Without it, the sync fails with `field is immutable` while the application still reports Healthy.
+- A hook Job is not diffed. A change to it alone leaves the application Synced and the Job on its old arguments, until a sync that also changes a tracked resource, or a manual sync.
+- `Replace=true` alone always fails; `Force=true,Replace=true` re-runs the Job on every sync. `ttlSecondsAfterFinished` makes self-heal re-create the Job each time the TTL deletes it.
+- A `CronJob` syncs without options. A change applies to the Jobs it creates afterwards, not to one already running.
+- ConfigUpdater adds nothing to the base manifest for this, and `render` prints no warning about it.
 
 ### Pull request mode
 
@@ -499,10 +508,10 @@ Pods run with the `restricted` Pod Security Standard: non-root, read-only root f
 ### Test Plan
 
 - **Unit**: rendering for `Env` and for each `argTemplate` shape, including passthrough; overrides merge; YAML 1.2 parsing (`on` stays a string); every validation rule, including leading dashes, case-insensitive env matching, reserved names and env collisions; tag ordering by `seq`; schema check outcomes, including missing and duplicate schemas.
-- **Kustomize**: generated Components build against fixtures for Deployment and Rollout, with and without existing `args`/`env`; the `test` operation fails when containers are reordered; symlinks, `..` and remote resources are refused.
+- **Kustomize**: generated Components build against fixtures for Deployment, Rollout, Job and CronJob (a CronJob whose selected container is not the first, next to an initContainer of the same name), with and without existing `args`/`env`; the `test` operation fails when containers are reordered; symlinks, `..` and remote resources are refused.
 - **Controller** (envtest): conditions and reasons, Events, `suspend`, glob targets picking up new directories, guardrail violations.
 - **End to end** (kind + zot or Harbor + Gitea or GitLab): push, attach, lint, direct commit, merge request lifecycle including force-push updates and the no-reopen rule.
-- **End to end, CI path** (`hack/e2e/kind.sh`: kind, a plain-HTTP registry, Argo CD): render, OCI publish and sync, and rejected, unchanged and out-of-order configurations.
+- **End to end, CI path** (`hack/e2e/kind.sh`: kind, a plain-HTTP registry, Argo CD): render, OCI publish and sync, and rejected, unchanged and out-of-order configurations. A `Force=true` Job re-runs with new arguments after a change and not after a sync operation without one; a Job created from the CronJob gets the new arguments.
 
 ### Graduation Criteria
 
@@ -514,6 +523,7 @@ Pods run with the `restricted` Pod Security Standard: non-root, read-only root f
 
 - The controller generates Kustomize patches and has to resolve container indices, which is more machinery than letting the application read a file.
 - Every flag change restarts pods.
+- Every configuration change that reaches a selected `Force=true` Job re-runs it, and is expected to stop it first if it is still running (untested). For a migration Job, that means a new flag value re-runs the migration.
 - Projects need CI changes: publish, attach a schema, lint.
 - Kustomize only in `v1alpha1`. Helm-based deployments have to wait for the Helm values target in `v1beta1`.
 
@@ -533,3 +543,4 @@ Pods run with the `restricted` Pod Security Standard: non-root, read-only root f
 - 2026-12-13: Proposal drafted.
 - 2026-12-13: Validation rules tightened while building `configupdater lint` ([decision 0001](../decisions/0001-tighter-validation-rules.md)).
 - 2026-12-14: Render in CI ships in v0.1.0 before the controller, publishing a merge request or an OCI artifact ([decision 0002](../decisions/0002-render-in-ci.md)).
+- 2026-12-20: `Job` and `CronJob` added to the workload kinds ([decision 0003](../decisions/0003-job-and-cronjob-workloads.md)).

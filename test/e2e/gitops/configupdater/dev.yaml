@@ -31,4 +31,18 @@ spec:
             argTemplate: ["--{name}={value}"]
           # The pause image declares no flag schema.
           schemaCheck: "Off"
+        # The Job and the CronJob run container app too, so they get the
+        # same workloads.app flags as the Deployment.
+        - kind: Job
+          name: configupdater-e2e-job
+          container: app
+          render:
+            argTemplate: ["--{name}={value}"]
+          schemaCheck: "Off"
+        - kind: CronJob
+          name: configupdater-e2e-cron
+          container: app
+          render:
+            argTemplate: ["--{name}={value}"]
+          schemaCheck: "Off"
   interval: 5m

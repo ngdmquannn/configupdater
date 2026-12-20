@@ -1,0 +1,38 @@
+# A CronJob that practically never fires during a run: it is due at
+# midnight on January 1. The e2e starts a Job from it by hand and reads the arguments
+# back from the log.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: configupdater-e2e-cron
+spec:
+  schedule: "0 0 1 1 *"
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: configupdater-e2e-cron
+        spec:
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 5
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65535
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: app
+              image: public.ecr.aws/docker/library/redis:8.10.1-alpine
+              imagePullPolicy: Never
+              command: [sh, -c, 'echo args: "$@"', e2e]
+              args: ["--v=2"]
+              resources:
+                requests: {cpu: 5m, memory: 8Mi}
+                limits: {memory: 16Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]

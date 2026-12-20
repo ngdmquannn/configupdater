@@ -17,7 +17,13 @@ const (
 // copyExample copies the example GitOps checkout for a test to change.
 func copyExample(t *testing.T) string {
 	t.Helper()
-	src, dst := exampleGitops, t.TempDir()
+	return copyTree(t, exampleGitops)
+}
+
+// copyTree copies the files under src into a new temporary directory.
+func copyTree(t *testing.T, src string) string {
+	t.Helper()
+	dst := t.TempDir()
 	err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err

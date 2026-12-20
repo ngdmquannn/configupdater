@@ -1,0 +1,41 @@
+# A Job the e2e re-runs on every configuration change. Its pod template is
+# immutable, so Argo CD needs Force=true to delete and re-create it. Without
+# a TTL, a sync with no change leaves the finished Job alone. The command
+# prints its arguments, so the test reads them back from the log.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: configupdater-e2e-job
+  annotations:
+    argocd.argoproj.io/sync-options: Force=true
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app: configupdater-e2e-job
+    spec:
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65535
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          # hack/e2e/kind.sh sets E2E_JOB_IMAGE here; the image must
+          # already be on the node.
+          image: public.ecr.aws/docker/library/redis:8.10.1-alpine
+          imagePullPolicy: Never
+          command: [sh, -c, 'echo args: "$@"', e2e]
+          # Owned by the platform team; app-config/ appends to these.
+          args: ["--v=2"]
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {memory: 16Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

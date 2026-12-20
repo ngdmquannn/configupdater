@@ -109,3 +109,33 @@ func TestHeaderRejectsEnvironmentSeparator(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteCronJobPaths(t *testing.T) {
+	dir := t.TempDir()
+	patch := Patch{Workload: manifest.Container{Kind: "CronJob", Name: "nightly", Index: 1, Args: []string{"--v=2"}}, Container: "app",
+		Out: render.Output{Args: []string{"--mode=on"}}}
+	if _, err := Write(dir, header, []Patch{patch}); err != nil {
+		t.Fatal(err)
+	}
+	p := read(t, filepath.Join(dir, "app-config", "nightly.app.patch.yaml"))
+	for _, want := range []string{
+		"- op: test\n  path: /spec/jobTemplate/spec/template/spec/containers/1/name\n  value: app\n",
+		"- op: add\n  path: /spec/jobTemplate/spec/template/spec/containers/1/args/-\n  value: --mode=on\n",
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("patch lacks %q:\n%s", want, p)
+		}
+	}
+	k := read(t, filepath.Join(dir, "app-config", "kustomization.yaml"))
+	if want := "  target:\n    kind: CronJob\n    name: nightly\n"; !strings.Contains(k, want) {
+		t.Errorf("kustomization.yaml lacks %q:\n%s", want, k)
+	}
+}
+
+func TestFilesUnknownKind(t *testing.T) {
+	patch := Patch{Workload: manifest.Container{Kind: "Pod", Name: "api"}, Container: "api", Out: render.Output{Args: []string{"-a=1"}}}
+	_, err := Files(header, []Patch{patch})
+	if err == nil || !strings.HasPrefix(err.Error(), "api.api.patch.yaml: ") {
+		t.Fatalf("Files = %v, want an error naming api.api.patch.yaml", err)
+	}
+}

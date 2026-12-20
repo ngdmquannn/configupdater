@@ -51,6 +51,43 @@ shard-1: dev/server/ARENA_LOADTEST: denied by the ConfigUpdater policy
 
 A directory whose containers have nothing in `app-config.yaml` gets an empty Component, so a container you remove from the file loses its old patch.
 
+## Select Jobs and CronJobs
+
+A workload's `kind` can also be `Job` or `CronJob`. The kind is case-sensitive and takes no group, so `job` and `batch/Job` fail. This ConfigUpdater gives a migration Job and a nightly CronJob the developer's flags:
+
+```yaml
+spec:
+  targets:
+    - path: dev
+      workloads:
+        - kind: Job
+          name: migrate
+          container: app
+        - kind: CronJob
+          nameSelector: "night*"
+          container: app
+```
+
+`render` appends arguments and env to `spec.template.spec.containers` in a Job and to `spec.jobTemplate.spec.template.spec.containers` in a CronJob. It never patches `initContainers`, even one with the selected container's name. When a sidecar comes first in a CronJob, the patch targets index 1 and starts like this:
+
+```yaml
+- op: test
+  path: /spec/jobTemplate/spec/template/spec/containers/1/name
+  value: app
+- op: add
+  path: /spec/jobTemplate/spec/template/spec/containers/1/args/-
+  value: --log-format=json
+```
+
+Keep these in mind:
+
+- **Container names are shared**: the AppConfig is keyed by container name, so a Deployment and a Job that both run container `app` get the same `workloads.app` flags.
+- **The developer controls the Job**: a selected Job gets every allowed flag and passthrough for its container name and runs them with its own credentials. A config change decides when a `Force=true` Job re-runs or gets interrupted. Don't select a Job that holds stronger credentials than the workload sharing its container name, or give the Job a container name the AppConfig doesn't use.
+- **Names must differ by more than kind**: a Deployment and a Job both named `migrate` in one directory would share the patch file `migrate.app.patch.yaml`, so `render` reports `two workloads share a name` and writes nothing.
+- **A Job's pod template is immutable**: a changed Job only reaches the cluster if your GitOps engine deletes and re-creates it. [Run Jobs and CronJobs with Argo CD](ci.md#run-jobs-and-cronjobs-with-argo-cd) shows the annotation that does this and the settings that break it. `render` doesn't warn about them.
+
+[Decision 0003](decisions/0003-job-and-cronjob-workloads.md) records why ConfigUpdater adds nothing to the base manifest for Jobs.
+
 ## Keep a checkout up to date in CI
 
 `--check` compares instead of writing. It lists every directory whose `app-config/` differs from what `render` would write and exits with status 1 if there is one. You don't need to pass `--source` or `--digest`:
