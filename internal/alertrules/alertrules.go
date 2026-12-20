@@ -11,8 +11,16 @@ const Dir = "app-alerts"
 // out of. Parse moves it to Rule.SkipEnvs, so it never reaches the output.
 const SkipEnvsLabel = "configupdater_skip_envs"
 
-// maxSize is the largest rule file accepted, in bytes.
-const maxSize = 64 << 10
+// Limits on one rule file and its output.
+const (
+	maxSize        = 64 << 10 // bytes per rule file
+	MaxGroups      = 32
+	MaxRules       = 128     // across all groups
+	maxExpr        = 4 << 10 // bytes per expression
+	maxValue       = 1 << 10 // bytes per label or annotation value
+	MaxLabels      = 16      // per rule
+	MaxAnnotations = 16      // per rule
+)
 
 // File is a parsed rule file.
 type File struct {

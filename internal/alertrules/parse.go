@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -63,6 +64,12 @@ func Parse(data []byte) (*File, error) {
 	}
 	groupLines, ruleLines := lines(&root)
 
+	if len(raw.Groups) > MaxGroups {
+		return nil, fmt.Errorf("%d groups; the limit is %d", len(raw.Groups), MaxGroups)
+	}
+	if n := countRules(raw.Groups); n > MaxRules {
+		return nil, fmt.Errorf("%d rules; the limit is %d", n, MaxRules)
+	}
 	f := &File{Groups: make([]Group, 0, len(raw.Groups))}
 	for i, rg := range raw.Groups {
 		g := Group{Name: rg.Name, Interval: rg.Interval, Line: groupLines[i], Rules: make([]Rule, 0, len(rg.Rules))}
@@ -78,6 +85,14 @@ func Parse(data []byte) (*File, error) {
 	return f, nil
 }
 
+func countRules(groups []rawGroup) int {
+	n := 0
+	for _, g := range groups {
+		n += len(g.Rules)
+	}
+	return n
+}
+
 // name is the name the error for this rule shows: the alert name, or the
 // recorded name when there is no alert.
 func (rr rawRule) name() string { return Rule{Alert: rr.Alert, Record: rr.Record}.Name() }
@@ -88,6 +103,12 @@ func (rr rawRule) convert(line int) (Rule, error) {
 		return Rule{}, errors.New("set exactly one of alert and record")
 	case strings.TrimSpace(rr.Expr) == "":
 		return Rule{}, errors.New("expr is required")
+	case len(rr.Expr) > maxExpr:
+		return Rule{}, fmt.Errorf("expr is larger than %d KiB", maxExpr>>10)
+	case len(rr.Labels) > MaxLabels:
+		return Rule{}, fmt.Errorf("%d labels; the limit is %d", len(rr.Labels), MaxLabels)
+	case len(rr.Annotations) > MaxAnnotations:
+		return Rule{}, fmt.Errorf("%d annotations; the limit is %d", len(rr.Annotations), MaxAnnotations)
 	}
 	if rr.Record != "" {
 		// Prometheus rejects these on recording rules.
@@ -98,6 +119,13 @@ func (rr rawRule) convert(line int) (Rule, error) {
 			return Rule{}, errors.New("for is only allowed on alerting rules")
 		case rr.KeepFiringFor != "":
 			return Rule{}, errors.New("keep_firing_for is only allowed on alerting rules")
+		}
+	}
+	for what, m := range map[string]map[string]string{"label": rr.Labels, "annotation": rr.Annotations} {
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			if len(m[k]) > maxValue {
+				return Rule{}, fmt.Errorf("%s %s is larger than %d KiB", what, k, maxValue>>10)
+			}
 		}
 	}
 	r := Rule{Alert: rr.Alert, Record: rr.Record, Expr: rr.Expr, For: rr.For, KeepFiringFor: rr.KeepFiringFor,
