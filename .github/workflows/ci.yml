@@ -214,6 +214,51 @@ jobs:
             jq -e '.layers[] | select(.annotations["in-toto.io/predicate-type"] == "https://spdx.dev/Document")' "$(blob "$att")" >/dev/null && sboms=$((sboms + 1))
           done
           [ "$sboms" = 2 ] || { echo "::error::want an SPDX SBOM for each platform, got $sboms"; exit 1; }
+      # Scan what the snapshot built before anything is published: the
+      # binaries (the Go modules compiled in), their SBOMs and both images.
+      # Trivy and Grype fail on a high or critical vulnerability that has a
+      # fix; .trivyignore.yaml and .grype.yaml hold the exceptions. Before
+      # the changelog step, whose --clean empties dist.
+      - name: Install trivy and grype
+        run: |
+          hack/install-scanner.sh trivy "$RUNNER_TEMP/scanners"
+          hack/install-scanner.sh grype "$RUNNER_TEMP/scanners"
+      - name: Trivy rootfs
+        env:
+          TRIVY_DISABLE_TELEMETRY: "true"
+          TRIVY_SKIP_VERSION_CHECK: "true"
+        run: >-
+          "$RUNNER_TEMP/scanners/trivy" rootfs --scanners vuln
+          --ignorefile .trivyignore.yaml
+          --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 dist
+      - name: Trivy image
+        env:
+          TRIVY_DISABLE_TELEMETRY: "true"
+          TRIVY_SKIP_VERSION_CHECK: "true"
+        run: |
+          image=ghcr.io/ngdmquannn/configupdater:v$(jq -r .version dist/metadata.json)
+          status=0
+          for arch in amd64 arm64; do
+            "$RUNNER_TEMP/scanners/trivy" image --image-src docker \
+              --scanners vuln,secret --image-config-scanners misconfig,secret \
+              --ignorefile .trivyignore.yaml \
+              --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image-$arch" || status=1
+          done
+          exit "$status"
+      # A second vulnerability database. .grype.yaml sets the same policy.
+      - name: Grype
+        run: |
+          image=ghcr.io/ngdmquannn/configupdater:v$(jq -r .version dist/metadata.json)
+          status=0
+          for sbom in dist/*_linux_*.sbom.json; do
+            echo "$sbom"
+            "$RUNNER_TEMP/scanners/grype" "sbom:$sbom" || status=1
+          done
+          for arch in amd64 arm64; do
+            echo "$image-$arch"
+            "$RUNNER_TEMP/scanners/grype" "docker:$image-$arch" || status=1
+          done
+          exit "$status"
       # --snapshot skips the changelog, so run again as if HEAD had a tag.
       # GORELEASER_CURRENT_TAG names one without creating it. No token is
       # set: with use: git the changelog comes from the local history.
