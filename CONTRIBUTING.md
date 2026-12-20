@@ -22,7 +22,9 @@ CI scans every pull request, and the Security workflow also runs every day. A sc
 - **Release dry run**: Trivy and Grype on the snapshot binaries, their SBOMs and both images, before anything is pushed
 - **Published image**: Trivy and Grype on the image of the latest release, every day
 
-Trivy fs, Opengrep and Published image send their full results to the repository's code scanning page. The Release workflow runs govulncheck and Trivy fs again on the tag before it builds anything.
+Trivy fs, Opengrep and Published image send their full results to the repository's code scanning page. The Release workflow runs govulncheck, Trivy fs, and Trivy and Grype on images it builds from the tag, before it publishes anything.
+
+The scanner versions are pinned, but the Trivy and Grype vulnerability databases aren't: each run downloads the current one. A database change can only add findings or, if it drops a record, hide one; it can't change what ships. Grype and govulncheck use their own databases, so one bad Trivy update doesn't hide a vulnerability from all three.
 
 To run a scan locally on Linux amd64 or macOS arm64, install the pinned version and run the same command as the workflow:
 
@@ -32,7 +34,7 @@ hack/install-scanner.sh trivy "$TMPDIR/scanners"
   --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 .
 ```
 
-To accept a finding, add it to `.trivyignore.yaml` with a statement and an `expired_at` date, and mirror a vulnerability in `.grype.yaml`. For an Opengrep finding, add `# nosemgrep: RULE-ID -- REASON` on the line it reports.
+To accept a finding, add it to `.trivyignore.yaml` with a statement and an `expired_at` date, and scope a vulnerability to its package with `purls`. Mirror a vulnerability in `.grype.yaml` with a reason and an `# expires: YYYY-MM-DD` comment. For an Opengrep finding, add `# nosemgrep: RULE-ID -- REASON` on the line it reports, or on the line above. `hack/verify.sh exceptions` fails on an exception without a reason or past its date.
 
 ## Running the e2e test
 
