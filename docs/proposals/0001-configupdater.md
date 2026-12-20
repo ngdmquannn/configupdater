@@ -638,7 +638,7 @@ A valid but noisy rule deploys unreviewed; the fix is a roll-forward of the rule
 
 ### Distribution and installation
 
-One container image, `ghcr.io/ngdmquannn/configupdater`, built for `linux/amd64` and `linux/arm64` on a distroless non-root base. It contains a single binary with four subcommands:
+One container image, `ghcr.io/ngdmquannn/configupdater`, built for `linux/amd64` and `linux/arm64` on an Alpine base that runs as non-root UID 65532, so GitLab jobs get `/bin/sh`. It contains a single binary with four subcommands:
 
 | Command | Used by | Purpose |
 |---|---|---|

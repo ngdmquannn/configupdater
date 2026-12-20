@@ -147,3 +147,10 @@ ci: CI on GitHub Actions {
   scorecard: "Scorecard, on develop and weekly\nOpenSSF supply-chain rating" {class: ci}
   release: "Release, on a vX.Y.Z tag\ngoreleaser, SBOM, cosign" {class: ci}
 }
+
+# What a release publishes outside GitHub.
+ghcr: "ghcr.io/ngdmquannn/configupdater\nCLI image, signed, with SBOM" {
+  class: deploy-file
+  near: bottom-right
+}
+ci.release -> ghcr: push {class: flow-deploy}
