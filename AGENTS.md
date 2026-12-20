@@ -41,7 +41,7 @@ The source of truth for behavior is [docs/proposals/0001-configupdater.md](docs/
 These were settled in the proposal. Don't change them as a side effect of other work; changing one needs a decision record (see Workflow):
 
 - ConfigUpdater never updates images; it reads the image the GitOps repository deploys
-- Write-back targets Kustomize Components in `<dir>/app-config/`; Helm values are planned for `v1beta1`; Docker Compose is out of scope
+- Write-back targets Kustomize Components in `<dir>/app-config/` and, for alert rules, `<alerts.path>/app-alerts/` (decision 0004); Helm values are planned for `v1beta1`; Docker Compose is out of scope
 - Names are deny-by-default; nothing in the base manifest can be overridden; `$(` is rejected in values and only `passthrough` emits references
 - Artifact ordering uses the numeric `seq` in the tag, never client-supplied timestamps
 - Protected branches only receive merge requests, and merge request text never includes developer-written text

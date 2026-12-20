@@ -30,6 +30,7 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted a
   - [CI contract](#ci-contract)
   - [Reconciliation](#reconciliation)
   - [Rendering and write-back](#rendering-and-write-back)
+  - [Alert Rules](#alert-rules)
   - [Pull request mode](#pull-request-mode)
   - [Validation rules](#validation-rules)
   - [Rollback and suspend](#rollback-and-suspend)
@@ -52,6 +53,8 @@ Before writing anything, the controller checks that every flag in the new config
 
 Until the controller ships, a CI job runs the same rendering and validation, without the flag schema check, and publishes the result as a merge request or as an OCI artifact of the GitOps tree ([decision 0002](../decisions/0002-render-in-ci.md)).
 
+The same CI path renders Prometheus alerting and recording rules that developers own into one PrometheusRule per environment, scoped to the environment's namespace ([decision 0004](../decisions/0004-alert-rules-per-environment.md)).
+
 ## Motivation
 
 - Flag changes are application changes, but they are reviewed and merged by people who do not own the application.
@@ -66,6 +69,7 @@ Until the controller ships, a CI job runs the same rendering and validation, wit
 - Git stays the source of truth: every change is a commit, audit and rollback work as they already do, and the GitOps engine's self-heal never fights the controller.
 - Protected environments receive changes as pull requests with a readable, controller-generated diff.
 - Developers cannot touch infrastructure (images, resources, addresses, credentials) through this channel, and cannot read secrets they could not read before.
+- Developers change their alert rules without a ticket, and each environment receives a checked copy whose alerts carry only its own namespace.
 
 ### Non-Goals
 
@@ -74,6 +78,8 @@ Until the controller ships, a CI job runs the same rendering and validation, wit
 - **Hot reload.** A flag change is a pod template change and therefore a rolling restart.
 - **Secret values.** Secrets stay in the existing secret store. ConfigUpdater can reference a secret by name (see `passthrough`) but never handles a value.
 - Deployment targets outside Kubernetes, such as Docker Compose. Without a GitOps engine there is nothing to sync a write-back commit, so the model does not carry over.
+- **PromQL parsing.** Alert expressions are handled as text; `promtool` in CI checks their syntax ([decision 0004](../decisions/0004-alert-rules-per-environment.md)).
+- Alertmanager configuration and alert routing, which stay with the platform team.
 - Webhooks, a UI, multi-cluster fan-out. Signature verification, GitHub pull requests and Helm values write-back are planned for later releases (see [Graduation Criteria](#graduation-criteria)).
 
 ## Proposal
@@ -107,6 +113,7 @@ An operator sets `spec.suspend: true`. The controller stops writing and keeps re
 - Values are rendered verbatim. The controller does not translate booleans: if the application only treats `"on"` as enabled, write `"on"`.
 - Removing a flag needs two steps: remove it from `app-config.yaml` first and from the code afterwards. Otherwise the image updater may deploy an image that no longer knows a flag the configuration still sets. The `lint` command in CI catches this before the image is published (see [CI contract](#ci-contract)).
 - The pull request gate is a review aid, not a security boundary. A developer can always change a flag's default in code and ship it as an image update.
+- Alert rules are scoped by rewriting their expressions, not by a cluster setting. The platform guarantees in [Alert Rules](#alert-rules) MUST hold, and an alert whose result has no `namespace` label never fires.
 
 ### Risks and Mitigations
 
@@ -121,6 +128,10 @@ An operator sets `spec.suspend: true`. The controller stops writing and keeps re
 | Forged or duplicate flag schema | More than one schema referrer for an image is treated as an error. |
 | Oversized or malicious input breaks the controller or the GitOps engine | Strict size limits, YAML 1.2 parsing with aliases rejected, control and bidirectional characters rejected. |
 | Text from developers is used to inject pull request commands | Pull request title and description contain only controller-generated text. |
+| A developer's alert rule fires on another environment's data | Every expression is wrapped so its result keeps only the environment's namespace; rules cannot set `namespace`. |
+| An alert pages the wrong team | `alerts.labels.set` adds routing labels that rules cannot declare; rule labels are deny-by-default. |
+| An annotation template runs its own query | Template actions that name `query` are rejected, and label values cannot contain `{{`. |
+| An alert never fires because its result dropped `namespace` | Not checked. Documented with a pattern for absence alerts; the failure is silent but never misroutes. |
 
 ## Design Details
 
@@ -264,6 +275,16 @@ spec:
 | `targets[].workloads[].schemaCheck` | `Enforce` \| `Warn` \| `Off` | no | `Enforce` | See [Reconciliation](#reconciliation). |
 | `interval` | duration | no | `2m` | Reconcile period. |
 | `suspend` | bool | no | `false` | Stop writing; keep updating status. |
+| `alerts` | object | no | | Alert rules for this environment, see [Alert Rules](#alert-rules). `source` and `targets` stay required. |
+| `alerts.path` | string | when `alerts` | | Directory in the GitOps repository, relative to its root, without `..` and not a glob. Output goes to `<path>/app-alerts/`. |
+| `alerts.namespace` | string | when `alerts` | | The environment's namespace, a DNS-1123 label. Every expression is scoped to it. |
+| `alerts.environments` | []string | when `alerts` | | Every environment a rule may skip. MUST contain `environment`. |
+| `alerts.severities` | []string | when `alerts` | | Allowed values of the `severity` label; at least one. |
+| `alerts.minInterval` | duration | no | `30s` | Smallest group `interval` accepted. |
+| `alerts.rule.name` / `namespace` | string | when `alerts` | | Name and namespace of the rendered PrometheusRule. |
+| `alerts.rule.labels` | map[string]string | no | | Labels on the PrometheusRule object, such as the one the Prometheus rule selector expects. |
+| `alerts.labels.set` | map[string]{value, reason} | no | | Labels added to every alerting rule. `reason` is required; values cannot contain `{{`. |
+| `alerts.labels.allow` / `deny` | []glob | no | | Label names a rule may declare. Deny wins over allow; `severity` is always allowed on alerting rules. |
 
 Secret references have no namespace field: Secrets are always read from the controller namespace.
 
@@ -344,6 +365,14 @@ metadata:
    `flagschema.json` lists what the binary understands: `{"flags": ["checkout-v2", ...], "env": ["FEATURE_NEW_LOBBY", ...]}`. How it is produced is up to the project: parse the output of `-help` for Go programs, export a constant list from the code, and so on.
 4. **Lint before publishing the image**: `configupdater lint --schema flagschema.json --container api app-config.yaml` fails when the configuration sets something the new binary does not declare. A flag schema describes one image, so `--container` selects the matching key in `workloads`. This catches the flag-removal case before the image updater can deploy it.
 5. **Render without the controller** (interim, see [decision 0002](../decisions/0002-render-in-ci.md)): a job in the GitOps repository's pipeline or in the application pipeline picks the AppConfig tag with the highest `seq`, runs `configupdater lint` and `configupdater render --source "$CONFIG_REPO:<tag>" --digest <digest>`, and publishes the tree as an OCI artifact or a merge request from `configupdater/<name>`. It MUST publish nothing when render fails or the tree is unchanged.
+6. **Publish alert rules** when the rule file changes, to a repository of their own ([decision 0004](../decisions/0004-alert-rules-per-environment.md)):
+   ```sh
+   oras push "$ALERTS_REPO:${ENV}-${CI_PIPELINE_IID}-${CI_COMMIT_SHORT_SHA}" \
+     --artifact-type application/vnd.ngdmquannn.configupdater.alertrules.v1+yaml \
+     alert-rules.yaml:application/vnd.ngdmquannn.configupdater.alertrules.v1+yaml
+   ```
+   The rules of item 1 for the sequence number, push credentials and tag immutability apply.
+7. **Render alert rules**: a job in the GitOps repository's pipeline picks the alert tag with the highest `seq` and runs `configupdater render-alerts --source "$ALERTS_REPO:<tag>" --digest <digest> --rule-file <file>`. A second job, without credentials, runs `promtool check rules --lint-fatal` on that file from `prom/prometheus` pinned by digest, at the cluster's Prometheus minor version. Only then does a third job push `configupdater-alerts/<name>` and open or update a merge request. It MUST publish nothing when either check fails or the tree is unchanged.
 
 ### Reconciliation
 
@@ -373,7 +402,7 @@ Failures are all-or-nothing per `ConfigUpdater`, so the target branch always ref
 
 ### Rendering and write-back
 
-- The controller owns `<dir>/app-config/` and nothing else. The directory is a Kustomize `Component`: a `kustomization.yaml` plus one JSON 6902 patch per workload. The platform team enables it once per overlay with `components: [app-config]`.
+- The controller owns `<dir>/app-config/` and, for alert rules, `<alerts.path>/app-alerts/` ([decision 0004](../decisions/0004-alert-rules-per-environment.md)), and nothing else. The directory is a Kustomize `Component`: a `kustomization.yaml` plus one JSON 6902 patch per workload. The platform team enables it once per overlay with `components: [app-config]`.
 - Writing a Component is one implementation of an internal write-back interface. Writing to Helm values files, planned for `v1beta1`, will be a second one; the reconciliation and validation steps stay the same.
 - Each kind has one containers path: `spec.template.spec.containers`, or `spec.jobTemplate.spec.template.spec.containers` for a `CronJob`. Reading the base manifest, every patch operation and the check after rendering use that path. Only `containers` is patched; init and ephemeral containers are not. A kind without a path is an error.
 - Each patch starts with a `test` operation that pins the container name at the resolved index, followed by `add` operations that append to `args` or `env` (creating the list first when the base has none). If someone reorders containers, the build fails loudly instead of patching the wrong container. Strategic merge is not used because it cannot merge `env` by name on custom resources such as `Rollout`.
@@ -388,6 +417,113 @@ Jobs and CronJobs ([decision 0003](../decisions/0003-job-and-cronjob-workloads.m
 - `Replace=true` alone always fails; `Force=true,Replace=true` re-runs the Job on every sync. `ttlSecondsAfterFinished` makes self-heal re-create the Job each time the TTL deletes it.
 - A `CronJob` syncs without options. A change applies to the Jobs it creates afterwards, not to one already running.
 - ConfigUpdater adds nothing to the base manifest for this, and `render` prints no warning about it.
+
+### Alert Rules
+
+Developers own their alerting and recording rules; the platform team owns where they run and how alerts are routed ([decision 0004](../decisions/0004-alert-rules-per-environment.md)). `configupdater render-alerts` renders one developer rule file into one PrometheusRule for the `ConfigUpdater`'s environment. It reads `spec.alerts` and never `targets`, and `render` never reads `spec.alerts`, so neither can block the other.
+
+The platform team adds `spec.alerts` to the `ConfigUpdater` of each environment:
+
+```yaml
+spec:
+  environment: prod
+  alerts:
+    path: alerts/api-prod
+    namespace: api-prod
+    environments:
+      - dev
+      - qc
+      - staging
+      - prod
+    severities:
+      - critical
+      - warning
+    minInterval: 30s
+    rule:
+      name: api-prod
+      namespace: monitoring
+      labels:
+        release: prometheus
+    labels:
+      set:
+        team:
+          value: api
+          reason: routing keys on team; without it the platform default is paged
+        cluster:
+          value: cluster-a
+          reason: routing and access control key on cluster, namespace and team
+      allow:
+        - route
+        - service
+      deny:
+        - env
+```
+
+The developer writes a standard Prometheus rule file, `alert-rules.yaml`, shared by every environment. A rule skips environments with the label `configupdater_skip_envs`:
+
+```yaml
+groups:
+  - name: api-alerts
+    interval: 1m
+    rules:
+      - alert: ApiSlowerThanBaseline
+        expr: api:request_latency_p95_ms / api:request_latency_p95_ms:median7d > 2
+        for: 10m
+        labels:
+          severity: warning
+          configupdater_skip_envs: "dev,qc"
+        annotations:
+          summary: p95 latency is twice the 7-day baseline
+```
+
+For one environment, `render-alerts`:
+
+1. Leaves out each rule whose `configupdater_skip_envs` names the environment and lists it in a comment, such as `# skipped in dev: ApiSlowerThanBaseline`. The label is removed from every output.
+2. Wraps every `expr`, recording rules included. The newline before `)` keeps a trailing `# comment` from swallowing the parenthesis:
+   ```text
+   (
+   api:request_latency_p95_ms / api:request_latency_p95_ms:median7d > 2
+   ) and on (namespace) label_replace(vector(1), "namespace", "api-prod", "", "")
+   ```
+3. Adds `alerts.labels.set` to alerting rules only. On a recording rule, a label would change the identity of the series it writes.
+4. Drops a group that has no rules left.
+
+The wrap limits what a rule outputs, not what each selector reads. A rule that joins gateway metrics, which carry the gateway's namespace, and derives `namespace` with `label_replace` keeps working. Per-environment thresholds are two rules whose skip lists don't overlap.
+
+**Outputs.** `<alerts.path>/app-alerts/` holds two files, each starting with the header that `render` writes:
+
+- `kustomization.yaml`: kind `Kustomization`, `resources: [prometheusrule.yaml]`
+- `prometheusrule.yaml`: the PrometheusRule named `alerts.rule.name` in `alerts.rule.namespace`, with `alerts.rule.labels`; expressions are written as literal blocks (`expr: |`)
+
+With `--rule-file FILE`, `render-alerts` also writes the rendered groups as a plain rule file, holding only `groups` and no `configupdater_` label, for `promtool`.
+
+**Failures.** Problems use the format of `lint`, `file: environment/group/rule: message`. On any problem, nothing is written:
+
+| Kind | Example | Exit status |
+|---|---|---|
+| Invalid file: YAML, unknown field, limits | `alert-rules.yaml: line 3: YAML anchors and aliases are not allowed` | 1 |
+| Policy: the checks in [Validation rules](#validation-rules) | `alert-rules.yaml: prod/api-alerts/ApiErrorRateHigh: label cluster is set by the platform` | 1 |
+| Usage or I/O, or no `spec.alerts` | `spec.alerts is not set` | 2 |
+| Invalid PromQL | reported by `promtool` in the next CI job | that job fails |
+
+A skipped rule is not a failure: it is listed in the output's comment and in the summary line on standard output.
+
+**Platform guarantees.** The wrap scopes a rule only when the platform team keeps these:
+
+1. Prometheus selects PrometheusRules in `alerts.rule.namespace` that carry `alerts.rule.labels`, and doesn't set `enforcedNamespaceLabel` there.
+2. Each environment's series carry `namespace=<alerts.namespace>`, or the rule derives it. `honorLabels` stays on for kube-state-metrics and cAdvisor.
+3. Each `app-alerts/` directory is listed only by the Argo CD Application of the cluster hosting that environment.
+4. Alert routing keys on `namespace`, `team` and `cluster`, and `alerts.labels.set` provides `team` and `cluster`.
+5. The render job runs in the GitOps repository's pipeline ([decision 0002](../decisions/0002-render-in-ci.md)).
+
+**Never fires.** A rule whose result has no `namespace` label, such as an aggregation that drops it or a bare `absent()`, never fires. Nothing checks for this; it is silent but never routes to the wrong team. For an absence alert, keep `namespace` in the result:
+
+```promql
+group by (namespace) (kube_namespace_labels{namespace=~".+"})
+  unless on (namespace) group by (namespace) (up{job="api"})
+```
+
+Each environment's rule evaluates its inner expression across every namespace on the cluster, so a cluster hosting three environments evaluates it three times.
 
 ### Pull request mode
 
@@ -409,6 +545,18 @@ These always apply and cannot be relaxed by `policy`:
 - Passthrough: names are checked against `allowPassthrough` only; `allowFlags` and `denyFlags` don't apply to them. Passthrough is rejected for workloads with `render.as: Env`, where `NAME=$(NAME)` would reference itself; project the secret with `envFrom` instead.
 - Reserved env names are always rejected, in any letter case, including `LD_*`, `DYLD_*`, `*_PROXY`, `SSL_CERT_*`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, `NODE_OPTIONS`, `NODE_EXTRA_CA_CERTS`, `GODEBUG`, `GLIBC_TUNABLES`, `GCONV_PATH`, `SSLKEYLOGFILE`, `BASH_ENV`, `PYTHONPATH`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `PATH` and `HOME`.
 - Values that look like credentials (common token prefixes anywhere in the value, AWS key IDs, JWTs, private key headers) are rejected. This is a safety net; the primary control is a secret scanner in CI.
+
+Alert rule files ([Alert Rules](#alert-rules)) get these checks, on the YAML only; `promtool` checks PromQL in CI:
+
+- Format: strict YAML as for AppConfig; only `groups`, and in each rule exactly one of `alert` and `record`. Annotations, `for` and `keep_firing_for` only on alerting rules.
+- Groups: names unique and matching `^[A-Za-z0-9][A-Za-z0-9 ._:-]{0,127}$`; `interval` set and at least `alerts.minInterval`.
+- Names: alerts match `^[A-Za-z_][A-Za-z0-9_]*$`, records `^[A-Za-z_:][A-Za-z0-9_:]*$`. `for` and `keep_firing_for` are Prometheus durations.
+- Alerts: a `severity` label from `alerts.severities` and a non-empty `annotations.summary`.
+- Labels: `__*`, `namespace`, `alertname`, `configupdater_*` and every `alerts.labels.set` key are reserved. Other names must match `alerts.labels.allow` and not `alerts.labels.deny`. Label values cannot contain `{{`.
+- Annotations: a `{{ ... }}` action that contains the identifier `query` is rejected, since it would run its own query across every namespace.
+- Characters: no format characters (Unicode Cf) anywhere; no control characters, except newline and tab in expressions and annotations.
+- Skips: every name in `configupdater_skip_envs` is in `alerts.environments`, without duplicates. A rule that skips every environment is rejected.
+- Limits: 64 KiB per file, 32 groups, 128 rules, 4 KiB per expression, 1 KiB per label or annotation value, 16 labels and 16 annotations per rule, 256 KiB of output.
 
 ### Rollback and suspend
 
@@ -509,6 +657,7 @@ Pods run with the `restricted` Pod Security Standard: non-root, read-only root f
 
 - **Unit**: rendering for `Env` and for each `argTemplate` shape, including passthrough; overrides merge; YAML 1.2 parsing (`on` stays a string); every validation rule, including leading dashes, case-insensitive env matching, reserved names and env collisions; tag ordering by `seq`; schema check outcomes, including missing and duplicate schemas.
 - **Kustomize**: generated Components build against fixtures for Deployment, Rollout, Job and CronJob (a CronJob whose selected container is not the first, next to an initContainer of the same name), with and without existing `args`/`env`; the `test` operation fails when containers are reordered; symlinks, `..` and remote resources are refused.
+- **Alert rules**: parsing, every check, the scope wrap with exact strings and with a trailing comment, skips, and `alerts.labels.set` on alerting rules only. The rendered example builds with Kustomize into two PrometheusRules, and CI runs `promtool check rules --lint-fatal` on it. The kind cluster has no PrometheusRule CRD, so there is no end-to-end case.
 - **Controller** (envtest): conditions and reasons, Events, `suspend`, glob targets picking up new directories, guardrail violations.
 - **End to end** (kind + zot or Harbor + Gitea or GitLab): push, attach, lint, direct commit, merge request lifecycle including force-push updates and the no-reopen rule.
 - **End to end, CI path** (`hack/e2e/kind.sh`: kind, a plain-HTTP registry, Argo CD): render, OCI publish and sync, and rejected, unchanged and out-of-order configurations. A `Force=true` Job re-runs with new arguments after a change and not after a sync operation without one; a Job created from the CronJob gets the new arguments.
@@ -544,3 +693,4 @@ Pods run with the `restricted` Pod Security Standard: non-root, read-only root f
 - 2026-12-13: Validation rules tightened while building `configupdater lint` ([decision 0001](../decisions/0001-tighter-validation-rules.md)).
 - 2026-12-14: Render in CI ships in v0.1.0 before the controller, publishing a merge request or an OCI artifact ([decision 0002](../decisions/0002-render-in-ci.md)).
 - 2026-12-20: `Job` and `CronJob` added to the workload kinds ([decision 0003](../decisions/0003-job-and-cronjob-workloads.md)).
+- 2026-12-20: Alert rules rendered in CI into one PrometheusRule per environment ([decision 0004](../decisions/0004-alert-rules-per-environment.md)).
