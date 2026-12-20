@@ -31,12 +31,14 @@
 #
 # Two tags with the highest seq fail the job; publish a higher seq to go on.
 # A tie below it doesn't matter. One tag with a huge seq pins the
-# environment until someone deletes it, and the deploy tree tag with the
-# same seq that publish-oci.sh pushed.
+# environment until someone deletes it, the deploy tree tag with the same
+# seq that publish-oci.sh pushed, and the configupdater/<name> or
+# configupdater-alerts/<name> branch of propose-mr.sh, which never replaces
+# a higher seq.
 #
 # Exit status: 0 rendered, 1 a problem with the configuration (no matching
-# tag, two tags with the highest seq, lint, render or promtool problems), 2 a usage,
-# registry or I/O error.
+# tag, two tags with the highest seq, an alert rule file over 64 KiB, lint,
+# render or promtool problems), 2 a usage, registry or I/O error.
 #
 # ORAS_FLAGS holds extra oras options, split on spaces: --plain-http for a
 # registry without TLS. Run this script with pull access only: point
@@ -62,7 +64,7 @@ case ${RENDER_KIND:-config} in
   *) err "RENDER_KIND must be config or alerts"; exit 2 ;;
 esac
 tools="oras configupdater sed sort mktemp"
-[ "$kind" = config ] || tools="$tools promtool"
+[ "$kind" = config ] || tools="$tools promtool wc"
 for t in $tools; do
   command -v "$t" >/dev/null || { err "$t not found"; exit 2; }
 done
@@ -119,6 +121,9 @@ configupdater version >&2 || true
 # configupdater exits 0, 1 or 2; exit passes its status on. render-alerts
 # applies every check itself; lint knows only AppConfig files.
 if [ "$kind" = alerts ]; then
+  # render-alerts has the same limit; check it before promtool reads the file.
+  size=$(wc -c <"$file") || { err "can't read $file"; exit 2; }
+  [ "$size" -le 65536 ] || { err "$config_repo:$tag: alert-rules.yaml is larger than 65536 bytes"; exit 1; }
   promtool check rules --lint-fatal "$file" || { err "promtool rejects $config_repo:$tag"; exit 1; }
   configupdater render-alerts --config "$cu_file" --gitops "$gitops_dir" \
     --source "$config_repo:$tag" --digest "$digest" --rule-file "$rule_file" "$file" || exit

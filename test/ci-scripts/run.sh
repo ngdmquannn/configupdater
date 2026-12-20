@@ -14,7 +14,7 @@ failed=0 n=0
 
 # PATH holds only these tools, so a missing configupdater is really missing.
 mkdir "$t/bin" "$t/cu" "$t/home"
-for tool in sh sed sort diff mktemp cp find rm mkdir mv cat ls git tr awk; do
+for tool in sh sed sort diff mktemp cp find rm mkdir mv cat ls git tr awk wc; do
   ln -s "$(command -v "$tool")" "$t/bin/$tool"
 done
 cp "$root/test/ci-scripts/oras" "$t/bin/oras"
@@ -235,6 +235,22 @@ calls=$(sed -n -e 's/^\(promtool check rules --lint-fatal\) .*\/\([^/ ]*\)$/\1 \
   -e 's/^\(configupdater render-alerts\) .*\/\([^/ ]*\)$/\1 \2/p' "$STUB_REGISTRY/log")
 [ "$calls" = "$(printf '%s\n' 'promtool check rules --lint-fatal alert-rules.yaml' 'configupdater render-alerts alert-rules.yaml' 'promtool check rules --lint-fatal rules.yaml')" ] ||
   bad "calls: $calls"
+
+start "render alerts refuses a rule file over 64 KiB before promtool"
+mkdir -p "$t/big"
+for size in 65536 65537; do
+  : >"$STUB_REGISTRY/log"
+  awk -v n="$size" 'BEGIN { printf "#"; for (i = 2; i < n; i++) printf "x"; printf "\n" }' >"$t/big/alert-rules.yaml"
+  (cd "$t/big" && oras push "$alr:dev-$size-aaaaaaa" alert-rules.yaml:x >/dev/null)
+  render_alerts dev "$t/gitops" "$t/cu.yaml"
+  if [ "$size" = 65536 ]; then
+    want_rc 0
+  else
+    want_rc 1
+    want_out "larger than 65536 bytes"
+    no_log "promtool"
+  fi
+done
 
 start "render alerts stops when promtool rejects the developer's file"
 push_alerts dev-1-aaaaaaa
