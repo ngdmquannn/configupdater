@@ -12,8 +12,13 @@ builds:
       - CGO_ENABLED=0
     flags:
       - -trimpath
+    # configupdater version prints these. The date is the commit's, so a
+    # rebuild of the same commit prints the same line.
     ldflags:
       - -s -w
+      - -X main.version=v{{ .Version }}
+      - -X main.commit={{ .FullCommit }}
+      - -X main.date={{ .CommitDate }}
     goos: [linux, darwin]
     goarch: [amd64, arm64]
     mod_timestamp: "{{ .CommitTimestamp }}"
@@ -51,9 +56,28 @@ signs:
       - --yes
       - ${artifact}
 
+# Release notes from the local git log: no token, so the dry run in CI
+# renders them too. Each line may start with the commit hash, hence the
+# optional hash in every pattern. Merge commits, including the one GitHub
+# makes to test a pull request, are left out, and so are docs, chore,
+# test, ci and style commits. The rest is grouped by commit type, and each
+# commit goes to the first group that matches.
 changelog:
-  use: github
+  use: git
+  sort: asc
   filters:
     exclude:
-      - "^docs"
-      - "^chore"
+      - '^(?:[0-9a-f]+ )?Merge '
+      - '^(?:[0-9a-f]+ )?(docs|chore|test|ci|style)(\([^)]*\))?!?:'
+  groups:
+    - title: Security fixes
+      regexp: '^(?:[0-9a-f]+ )?fix\(security\)!?:'
+      order: 0
+    - title: Features
+      regexp: '^(?:[0-9a-f]+ )?feat(\([^)]*\))?!?:'
+      order: 1
+    - title: Bug fixes
+      regexp: '^(?:[0-9a-f]+ )?fix(\([^)]*\))?!?:'
+      order: 2
+    - title: Other changes
+      order: 999

@@ -21,8 +21,9 @@ type command func(args []string, stdout, stderr io.Writer) int
 
 // commands maps a subcommand name to its implementation.
 var commands = map[string]command{
-	"lint":   lint,
-	"render": renderCommand,
+	"lint":    lint,
+	"render":  renderCommand,
+	"version": versionCommand,
 }
 
 func main() {
@@ -33,6 +34,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		usage(stderr)
 		return exitUsage
+	}
+	// Aliases, left out of the usage line. Only the first argument counts,
+	// so "lint --version" is still a lint usage error.
+	switch args[0] {
+	case "--version", "-version":
+		return versionCommand(args[1:], stdout, stderr)
+	case "help", "-h", "--help":
+		usage(stderr)
+		return exitOK
 	}
 	cmd, ok := commands[args[0]]
 	if !ok {
