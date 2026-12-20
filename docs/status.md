@@ -4,7 +4,7 @@ This page is the handoff point between work sessions. Update it in the same comm
 
 ## Current phase
 
-[v0.1.0](https://github.com/ngdmquannn/configupdater/releases/tag/v0.1.0) was released on 2026-12-20. It's render in CI, with no controller. A CI job runs `lint` and `render`, then publishes the GitOps tree as an OCI artifact or a merge request. Argo CD syncs the result. [Decision 0002](decisions/0002-render-in-ci.md) explains the trade-offs. The release has archives for Linux and macOS on amd64 and arm64, each with an SBOM. Its `checksums.txt` is signed keyless with cosign, and the checks in [Verify a release download](lint.md#verify-a-release-download) pass on it. The current milestone is [v0.1.x](https://github.com/ngdmquannn/configupdater/milestone/3).
+[v0.1.1](https://github.com/ngdmquannn/configupdater/releases/tag/v0.1.1) is the latest release (2026-12-20). ConfigUpdater is render in CI, with no controller. A CI job runs `lint` and `render`, then publishes the GitOps tree as an OCI artifact or a merge request. Argo CD syncs the result. [Decision 0002](decisions/0002-render-in-ci.md) explains the trade-offs. The release has archives for Linux and macOS on amd64 and arm64, each with an SBOM. Its `checksums.txt` is signed keyless with cosign, and the checks in [Verify a release download](lint.md#verify-a-release-download) pass on it. The current milestone is [v0.2.0](https://github.com/ngdmquannn/configupdater/milestone/6), alert rules in CI; it also ships the Jobs and CronJobs below.
 
 ## Shipped in v0.1.0
 

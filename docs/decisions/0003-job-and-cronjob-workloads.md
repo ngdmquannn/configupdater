@@ -25,7 +25,7 @@ Tested with Argo CD 3.6.3 on Kubernetes 1.35, with automated sync, self-heal and
 
 `kind` also accepts `Job` and `CronJob`. Like the existing kinds, they're case-sensitive and take no API group, so `job` and `batch/Job` are rejected.
 
-Workload matching uses kind and name only, not the API group. A custom resource named `Job` in another group is matched too, and fails with `no container named` unless it keeps containers at the same path; a follow-up issue should add the group.
+Workload matching uses kind and name only, not the API group. A custom resource named `Job` in another group is matched too, and fails with `no container named` unless it keeps containers at the same path; [#39](https://github.com/ngdmquannn/configupdater/issues/39) adds the group.
 
 Each kind maps to one containers path in `internal/manifest`. Reading the base manifest, the `test` and `add` operations in each patch, and render's verify step all use that path. A kind with no path is an error, never a guess. Init and ephemeral containers are never patched, so an initContainer with the selected container's name is ignored.
 
