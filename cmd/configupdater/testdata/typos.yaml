@@ -1,0 +1,6 @@
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: AppConfig
+workloads:
+  api:
+    flgs: {a: "1"}
+    envv: {B: "1"}

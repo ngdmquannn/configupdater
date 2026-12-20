@@ -1,0 +1,13 @@
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: AppConfig
+workloads:
+  api:
+    flags:
+      checkout-v2: "false"
+    env:
+      FEATURE_X: "false"
+overrides:
+  prod:
+    api:
+      flags:
+        checkout-v2: "true"

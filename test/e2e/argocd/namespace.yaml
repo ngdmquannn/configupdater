@@ -1,0 +1,9 @@
+# Templates for hack/e2e/kind.sh, which replaces the __TOKENS__ with sed.
+# Every object carries the managed-by label; the script never touches a
+# same-named object without it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: __PREFIX__
+  labels:
+    app.kubernetes.io/managed-by: configupdater-e2e

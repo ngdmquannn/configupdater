@@ -1,0 +1,33 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shard-1
+  labels:
+    app.kubernetes.io/name: arena
+    app.kubernetes.io/instance: shard-1
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: shard-1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: arena
+        app.kubernetes.io/instance: shard-1
+    spec:
+      containers:
+        - name: server
+          image: registry.example.com/game/arena-server:dev
+          envFrom:
+            - secretRef:
+                name: shard-1        # DATABASE_URL, SERVER_KEY, ARENA_* secrets
+          command: ["/app/arena-server"]
+          # Owned by the platform team: infrastructure arguments only.
+          args:
+            - --config
+            - /etc/arena/config.yml
+            - --database-url
+            - $(DATABASE_URL)
+            - --server-key
+            - $(SERVER_KEY)

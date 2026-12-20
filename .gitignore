@@ -2,5 +2,19 @@
 /dist/
 cover.out
 
-# Local notes; never committed.
+# Local notes and drafts; never committed.
 /.private/
+/drafts/
+/.claude/
+
+# OS files
+.DS_Store
+
+# Credentials and real cluster access never belong in this repository.
+kubeconfig
+*.kubeconfig
+.kube/
+.env
+.env.*
+*.pem
+*.key

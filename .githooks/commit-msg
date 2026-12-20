@@ -1,0 +1,27 @@
+#!/bin/sh
+# Enable with: git config core.hooksPath .githooks
+# Checks the commit message against the rules in AGENTS.md.
+msg_file=$1
+subject=$(sed -n '1p' "$msg_file")
+status=0
+
+case "$subject" in
+  fixup!*|squash!*|amend!*) exit 0 ;;
+esac
+
+if ! printf '%s\n' "$subject" | grep -qE '^(feat|fix|docs|chore|refactor|test|build|ci|perf|revert)(\([a-z0-9-]+\))?!?: [^ ].{0,71}$'; then
+  echo "commit-msg: subject must follow Conventional Commits, e.g. 'docs(faq): answer the Helm question' (max 72 characters)" >&2
+  status=1
+fi
+
+if ! grep -q '^Signed-off-by: ' "$msg_file"; then
+  echo "commit-msg: missing sign-off, commit with 'git commit -s'" >&2
+  status=1
+fi
+
+if grep -qiE '^(co-authored-by:.*(claude|copilot|gpt|cursor|anthropic|openai)|.*generated (with|by) (claude|ai|copilot))' "$msg_file"; then
+  echo "commit-msg: remove AI attribution lines" >&2
+  status=1
+fi
+
+exit $status

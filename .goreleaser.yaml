@@ -1,0 +1,56 @@
+# Builds the configupdater command for a v* tag. See .github/workflows/release.yml.
+version: 2
+
+builds:
+  - id: configupdater
+    main: ./cmd/configupdater
+    binary: configupdater
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+# Fixed mtimes keep archives reproducible from the same commit.
+archives:
+  - formats: [tar.gz]
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+    files:
+      - src: LICENSE
+        info: &commit_time
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        info: *commit_time
+
+# One SPDX SBOM per archive, made with syft. The SBOMs are listed in
+# checksums.txt, so the cosign signature below covers them too.
+sboms:
+  - artifacts: archive
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+# Sign the checksum file with a keyless cosign signature. Verifying it
+# covers every archive listed in it.
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - --bundle=${signature}
+      - --yes
+      - ${artifact}
+
+changelog:
+  use: github
+  filters:
+    exclude:
+      - "^docs"
+      - "^chore"

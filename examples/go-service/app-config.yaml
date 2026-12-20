@@ -1,0 +1,27 @@
+# Lives at the root of the service repository and is owned by its developers.
+#
+# The service uses Go's standard flag package, which exits on unknown flags.
+# Add a new flag in the same commit as the code that defines it; configupdater
+# waits until the deployed image declares it before writing anything.
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: AppConfig
+
+workloads:
+  api:
+    flags:
+      checkout-v2: "false"
+      recommendations: "true"
+      cart-ttl: 30m
+    env:
+      FEATURE_GIFT_CARDS: "false"
+  worker:
+    flags:
+      email-batch-size: "200"
+
+overrides:
+  prod:
+    api:
+      flags:
+        checkout-v2: "true"
+      env:
+        FEATURE_GIFT_CARDS: "true"
