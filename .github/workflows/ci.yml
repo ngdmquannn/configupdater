@@ -52,10 +52,10 @@ jobs:
       # decision index, and the image pins (build/pins.Dockerfile).
       - run: hack/verify.sh prose agents yaml actions fixture scripts architecture pins
 
-  # Render examples/alerts with the built binary and check the result with
-  # promtool, as the GitOps pipeline does before it proposes alert changes.
-  # The image is pinned by digest; keep its minor version close to the
-  # Prometheus the clusters run.
+  # Render examples/alerts with the built binary and check the developer's
+  # file and the result with promtool, as the GitOps pipeline does before it
+  # proposes alert changes. The image is the promtool pin in
+  # build/pins.Dockerfile; hack/verify.sh pins checks that they match.
   alerts:
     name: Alert rules
     runs-on: ubuntu-latest
@@ -73,6 +73,7 @@ jobs:
           go build -o "$RUNNER_TEMP/configupdater" ./cmd/configupdater
           cp -R examples/alerts/gitops "$RUNNER_TEMP/gitops"
           mkdir "$RUNNER_TEMP/rules"
+          cp examples/alerts/alert-rules.yaml "$RUNNER_TEMP/rules/"
           for env in dev prod; do
             "$RUNNER_TEMP/configupdater" render-alerts \
               --config "examples/alerts/configupdater-$env.yaml" \
@@ -86,7 +87,7 @@ jobs:
         run: |
           docker run --rm --network none -v "$RUNNER_TEMP/rules:/rules:ro" --entrypoint promtool \
             prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c \
-            check rules --lint-fatal /rules/rules-dev.yaml /rules/rules-prod.yaml
+            check rules --lint-fatal /rules/alert-rules.yaml /rules/rules-dev.yaml /rules/rules-prod.yaml
 
   # The Release workflow only runs on a tag, so rehearse it here: a mistake
   # in it then fails a pull request instead of a release.
