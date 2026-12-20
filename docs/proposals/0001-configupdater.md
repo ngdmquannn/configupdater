@@ -381,10 +381,10 @@ Failures are all-or-nothing per `ConfigUpdater`, so the target branch always ref
 - The controller MUST refuse to write through symlinks, MUST refuse target paths that are absolute or contain `..`, and MUST build with remote resources disabled.
 - Commits are authored by a dedicated identity (for example `configupdater[bot]`) and titled `config(<name>): <tag>`.
 
-Jobs and CronJobs ([decision 0003](../decisions/0003-job-and-cronjob-workloads.md)) need care from the GitOps engine, which ConfigUpdater does not configure. Observed with Argo CD 3.6.3:
+Jobs and CronJobs ([decision 0003](../decisions/0003-job-and-cronjob-workloads.md)) need care from the GitOps engine, which ConfigUpdater does not configure. Observed with Argo CD 3.6.3 and its default client-side apply (`ServerSideApply=true` was not tested and is expected to fail with `field is immutable` too):
 
 - A Job's pod template is immutable, so the engine has to delete and re-create the Job to apply new arguments. In Argo CD, the Job needs `argocd.argoproj.io/sync-options: Force=true`. Without it, the sync fails with `field is immutable` while the application still reports Healthy.
-- A hook Job is not diffed. A change to it alone leaves the application Synced and the Job on its old arguments, until a sync that also changes a tracked resource.
+- A hook Job is not diffed. A change to it alone leaves the application Synced and the Job on its old arguments, until a sync that also changes a tracked resource, or a manual sync.
 - `Replace=true` alone always fails; `Force=true,Replace=true` re-runs the Job on every sync. `ttlSecondsAfterFinished` makes self-heal re-create the Job each time the TTL deletes it.
 - A `CronJob` syncs without options. A change applies to the Jobs it creates afterwards, not to one already running.
 - ConfigUpdater adds nothing to the base manifest for this, and `render` prints no warning about it.
@@ -511,7 +511,7 @@ Pods run with the `restricted` Pod Security Standard: non-root, read-only root f
 - **Kustomize**: generated Components build against fixtures for Deployment, Rollout, Job and CronJob (a CronJob whose selected container is not the first, next to an initContainer of the same name), with and without existing `args`/`env`; the `test` operation fails when containers are reordered; symlinks, `..` and remote resources are refused.
 - **Controller** (envtest): conditions and reasons, Events, `suspend`, glob targets picking up new directories, guardrail violations.
 - **End to end** (kind + zot or Harbor + Gitea or GitLab): push, attach, lint, direct commit, merge request lifecycle including force-push updates and the no-reopen rule.
-- **End to end, CI path** (`hack/e2e/kind.sh`: kind, a plain-HTTP registry, Argo CD): render, OCI publish and sync, and rejected, unchanged and out-of-order configurations. A `Force=true` Job re-runs with new arguments after a change and not after a sync without one; a CronJob's next Job gets the new arguments.
+- **End to end, CI path** (`hack/e2e/kind.sh`: kind, a plain-HTTP registry, Argo CD): render, OCI publish and sync, and rejected, unchanged and out-of-order configurations. A `Force=true` Job re-runs with new arguments after a change and not after a sync operation without one; a Job created from the CronJob gets the new arguments.
 
 ### Graduation Criteria
 
@@ -523,7 +523,7 @@ Pods run with the `restricted` Pod Security Standard: non-root, read-only root f
 
 - The controller generates Kustomize patches and has to resolve container indices, which is more machinery than letting the application read a file.
 - Every flag change restarts pods.
-- Every configuration change that reaches a selected `Force=true` Job re-runs it, and stops it first if it is still running. For a migration Job, that means a new flag value re-runs the migration.
+- Every configuration change that reaches a selected `Force=true` Job re-runs it, and is expected to stop it first if it is still running (untested). For a migration Job, that means a new flag value re-runs the migration.
 - Projects need CI changes: publish, attach a schema, lint.
 - Kustomize only in `v1alpha1`. Helm-based deployments have to wait for the Helm values target in `v1beta1`.
 

@@ -22,9 +22,9 @@ These shipped in the v0.1.0 release:
 - **CI guide**: [ci.md](ci.md) sets up the render job, points Argo CD at the artifact and reads the job log.
 - **Release dry run**: a CI job runs the release steps on every pull request, with goreleaser in snapshot mode. It fails if a step leaves a file in the checkout. A file the syft download left in the checkout broke the first `v0.1.0` tag run, which published nothing. [#30](https://github.com/ngdmquannn/configupdater/pull/30) fixed it and added this job, now a required check on `main` and `release`.
 
-## Done for v0.1.1
+## Shipped in v0.1.1
 
-These are on `develop` and ship in the next release:
+These shipped in the [v0.1.1](https://github.com/ngdmquannn/configupdater/releases/tag/v0.1.1) release on 2026-12-20:
 
 - **Version command**: `configupdater version` and `--version` print the version, commit and commit date of the build ([#33](https://github.com/ngdmquannn/configupdater/issues/33), [lint.md](lint.md#check-the-installed-version)). `render-newest.sh` and the lint CI example print it in the job log.
 - **Release changelog**: comes from `git log`, so it needs no token. It leaves out merge, docs, chore, test, ci and style commits and groups the rest into security fixes, features, bug fixes and other changes ([#33](https://github.com/ngdmquannn/configupdater/issues/33)).
