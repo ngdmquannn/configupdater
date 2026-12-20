@@ -29,7 +29,12 @@ func (g *gen) format() string {
 			b.WriteString(g.pick("a", "<é> ", "%%"))
 			continue
 		}
-		b.WriteString("%" + g.pick("", "-", "+", "#", " ", "0"))
+		b.WriteString("%")
+		for _, flag := range "#+- 0" {
+			if g.r.IntN(3) == 0 {
+				b.WriteRune(flag)
+			}
+		}
 		if g.r.IntN(2) == 0 {
 			b.WriteString(strconv.Itoa(g.r.IntN(20)))
 		}

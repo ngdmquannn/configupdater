@@ -110,10 +110,11 @@ func funcSize(name string, args []parse.Node, sizes []int64) int64 {
 	switch name {
 	case "humanize", "humanize1024", "humanizeDuration", "humanizePercentage", "humanizeTimestamp", "toTime":
 		return scalarBytes
-	case "now", "parseDuration", "len", "match", "not", "eq", "ne", "lt", "le", "gt", "ge", "pathPrefix":
+	case "now", "parseDuration", "len", "match", "not", "eq", "ne", "lt", "le", "gt", "ge":
 		return 32
 	case "title", "toUpper", "toLower":
-		return 2 * sum // case mapping can turn 2 bytes into 3
+		// Full special casing turns U+0390, 2 bytes, into 3 runes of 6.
+		return 3 * sum
 	case "js":
 		return 6*sum + 8*int64(len(sizes)) // \u003C for <
 	case "html":
@@ -122,8 +123,8 @@ func funcSize(name string, args []parse.Node, sizes []int64) int64 {
 		return 3*sum + 8*int64(len(sizes)) // %3C for <
 	case "graphLink", "tableLink":
 		return labelBytes + 3*sum + 32
-	case "externalURL", "index":
-		return labelBytes
+	case "externalURL", "pathPrefix", "index":
+		return labelBytes // pathPrefix is the path of the external URL
 	case "and", "or":
 		return most
 	case "reReplaceAll":
@@ -137,7 +138,8 @@ func funcSize(name string, args []parse.Node, sizes []int64) int64 {
 }
 
 // formatFactor is how many times longer than an argument one verb of f
-// can print it: %q and %#v quote, %x and % x write hex.
+// can print it: %q and %#v quote, %x and % x write hex. checkFormat
+// rejects %#x, which writes 0x before every byte.
 func formatFactor(f string) int64 {
 	switch {
 	case strings.Contains(f, "q") || strings.Contains(f, "#"):

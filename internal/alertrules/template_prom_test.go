@@ -12,6 +12,7 @@ import (
 	"testing"
 	"text/template"
 	"time"
+	"unicode"
 
 	"github.com/ngdmquannn/configupdater/api/v1alpha1"
 )
@@ -31,8 +32,10 @@ type alertData struct {
 
 // hostileUnits are what label values repeat: each makes some function
 // expand the most. js writes \u003C for <, html &#34; for ", %q \x01 for
-// a control character, toUpper 3 bytes for the 2 of U+0250.
-var hostileUnits = []string{"<\"'&\\\x01é\u0250\u2028\u0085😀a", "<", "\"", "\x01", "\x00", "\u0250", "\u2028"}
+// a control character, toUpper 3 bytes for the 2 of U+0250 and 6 for the
+// 2 of U+0390, and title, which changes the first letter of each word, 6
+// for U+0390 after a space.
+var hostileUnits = []string{"<\"'&\\\x01é\u0250\u2028\u0085😀a", "<", "\"", "\x01", "\x00", "\u0250", "\u2028", "\u0390", "\u0390 "}
 
 // hostile repeats unit to n bytes.
 func hostile(unit string, n int) string {
@@ -142,15 +145,15 @@ func promFuncs(d alertData) template.FuncMap {
 			return t.String(), nil
 		},
 		"toTime":  toTime,
-		"title":   func(s string) string { return strings.ToTitle(s[:min(1, len(s))]) + s[min(1, len(s)):] },
-		"toUpper": strings.ToUpper,
-		"toLower": strings.ToLower,
+		"title":   title,
+		"toUpper": func(s string) string { return mapRunes(s, specialUpper, unicode.ToUpper) },
+		"toLower": func(s string) string { return mapRunes(s, specialLower, unicode.ToLower) },
 		"match":   regexp.MatchString,
 		"reReplaceAll": func(pattern, repl, text string) string {
 			return regexp.MustCompile(pattern).ReplaceAllString(text, repl)
 		},
 		"safeHtml":      func(s string) string { return s },
-		"pathPrefix":    func() string { return "/prometheus" },
+		"pathPrefix":    func() string { return "/" + strings.Repeat("p", 1<<10-1) },
 		"externalURL":   func() string { return d.ExternalURL },
 		"graphLink":     link("0"),
 		"tableLink":     link("1"),
@@ -224,4 +227,43 @@ func TestWorstDataExpands(t *testing.T) {
 			t.Errorf("%s with %q expands to %d bytes (%v), want at least %d", c.text, c.unit, n, err, c.least)
 		}
 	}
+}
+
+// Prometheus cases strings with golang.org/x/text/cases, which applies the
+// full special casing of Unicode: some runes map to several. These are the
+// ones that grow the most; mapRunes uses them before the simple mapping.
+var (
+	specialUpper = map[rune]string{'ß': "SS", 'ŉ': "ʼN", 'ΐ': "\u0399\u0308\u0301", 'ΰ': "\u03a5\u0308\u0301",
+		'և': "ԵՒ", 'ﬀ': "FF", 'ᾳ': "ΑΙ", 'ῒ': "\u0399\u0308\u0300"}
+	specialLower = map[rune]string{'İ': "i\u0307"}
+)
+
+func mapRunes(s string, special map[rune]string, simple func(rune) rune) string {
+	var b strings.Builder
+	for _, r := range s {
+		if m, ok := special[r]; ok {
+			b.WriteString(m)
+		} else {
+			b.WriteRune(simple(r))
+		}
+	}
+	return b.String()
+}
+
+// title upper-cases the first letter of each word and leaves the rest, as
+// cases.Title with cases.NoLower does.
+func title(s string) string {
+	var b strings.Builder
+	start := true
+	for _, r := range s {
+		switch {
+		case start && unicode.IsLetter(r):
+			b.WriteString(mapRunes(string(r), specialUpper, unicode.ToTitle))
+			start = false
+		default:
+			b.WriteRune(r)
+			start = unicode.IsSpace(r)
+		}
+	}
+	return b.String()
 }

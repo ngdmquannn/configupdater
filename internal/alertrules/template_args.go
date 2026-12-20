@@ -62,9 +62,11 @@ func checkFormat(f string) error {
 			continue
 		}
 		i++
+		flags := i
 		for i < len(f) && strings.IndexByte("+-# 0", f[i]) >= 0 {
-			i++ // flags
+			i++
 		}
+		hash := strings.Contains(f[flags:i], "#")
 		i, width := number(i)
 		prec := 0
 		if i < len(f) && f[i] == '.' {
@@ -77,6 +79,10 @@ func checkFormat(f string) error {
 			return errors.New("printf widths and precisions are limited to two digits")
 		case prec > 9 && i < len(f) && strings.IndexByte("eEfFgG", f[i]) >= 0:
 			return errors.New("printf float precision is limited to one digit")
+		case i < len(f) && (f[i] == 'c' || f[i] == 'U'):
+			return errors.New("printf %c and %U are not allowed; they can print any character")
+		case hash && i < len(f) && (f[i] == 'x' || f[i] == 'X'):
+			return errors.New("printf %#x and %#X are not allowed; they write 0x before every byte")
 		}
 		total += width + prec
 	}
@@ -137,7 +143,12 @@ func checkCommand(c *parse.CommandNode) (string, error) {
 
 func checkArg(a parse.Node) error {
 	switch a := a.(type) {
-	case *parse.FieldNode, *parse.VariableNode, *parse.DotNode, *parse.StringNode, *parse.NumberNode, *parse.BoolNode, *parse.IdentifierNode:
+	case *parse.StringNode:
+		if msg := characters("a string in the template", a.Text, true); msg != "" {
+			return errors.New(msg)
+		}
+		return nil
+	case *parse.FieldNode, *parse.VariableNode, *parse.DotNode, *parse.NumberNode, *parse.BoolNode, *parse.IdentifierNode:
 		return nil
 	case *parse.PipeNode:
 		return errors.New("parenthesized pipelines are not allowed as arguments")
