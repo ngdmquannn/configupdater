@@ -72,6 +72,17 @@ push_cfg() {
   mkdir -p "$t/src" && echo 'kind: AppConfig' >"$t/src/app-config.yaml"
   for tag in "$@"; do (cd "$t/src" && oras push "$cfg:$tag" app-config.yaml:x >/dev/null); done
 }
+alr=registry.example.com/shop/api-alerts
+render_alerts() {
+  out=$(PATH="$t/bin:$t/cu" RENDER_KIND=alerts RULE_FILE="$t/rules.yaml" \
+    sh "$root/examples/ci/render-newest.sh" "$alr" "$@" 2>&1)
+  rc=$?
+}
+# push_alerts TAG... pushes alert rules under each TAG.
+push_alerts() {
+  mkdir -p "$t/asrc" && echo 'groups: []' >"$t/asrc/alert-rules.yaml"
+  for tag in "$@"; do (cd "$t/asrc" && oras push "$alr:$tag" alert-rules.yaml:x >/dev/null); done
+}
 
 pub=registry.example.com/shop/deploy
 publish() {
@@ -193,6 +204,38 @@ render dev "$t/gitops" "$t/cu.yaml"
 unset STUB_LINT_RC
 want_rc 1
 no_log "configupdater render"
+
+start "render alerts calls render-alerts with the rule file and never lint"
+push_alerts dev-9-aaaaaaa dev-10-bbbbbbb
+render_alerts dev "$t/gitops" "$t/cu.yaml"
+want_rc 0
+want_out "TAG=dev-10-bbbbbbb"
+want_out "SEQ=10"
+want_log "configupdater render-alerts --config $t/cu.yaml --gitops $t/gitops --source $alr:dev-10-bbbbbbb --digest $(digest "$alr:dev-10-bbbbbbb") --rule-file $t/rules.yaml "
+no_log "configupdater lint"
+no_log "configupdater render "
+
+start "render alerts needs alert-rules.yaml in the artifact"
+mkdir -p "$t/src" && echo 'kind: AppConfig' >"$t/src/app-config.yaml"
+(cd "$t/src" && oras push "$alr:dev-1-aaaaaaa" app-config.yaml:x >/dev/null)
+render_alerts dev "$t/gitops" "$t/cu.yaml"
+want_rc 1
+want_out "has no regular file alert-rules.yaml"
+no_log "configupdater render"
+
+start "render rejects an unknown RENDER_KIND"
+push_cfg dev-1-aaaaaaa
+out=$(PATH="$t/bin:$t/cu" RENDER_KIND=alert sh "$root/examples/ci/render-newest.sh" "$cfg" dev "$t/gitops" "$t/cu.yaml" 2>&1); rc=$?
+want_rc 2
+want_out "RENDER_KIND must be config or alerts"
+no_log "repo-tags"
+
+start "render alerts needs RULE_FILE"
+push_alerts dev-1-aaaaaaa
+out=$(PATH="$t/bin:$t/cu" RENDER_KIND=alerts sh "$root/examples/ci/render-newest.sh" "$alr" dev "$t/gitops" "$t/cu.yaml" 2>&1); rc=$?
+want_rc 2
+want_out "set RULE_FILE"
+no_log "repo-tags"
 
 # publish-oci.sh
 

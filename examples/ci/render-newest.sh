@@ -1,10 +1,13 @@
 #!/bin/sh
-# Render the newest AppConfig of one environment into a GitOps checkout.
+# Render the newest AppConfig, or alert rules, of one environment into a
+# GitOps checkout.
 #
-#   render-newest.sh CONFIG_REPO ENV_PREFIX GITOPS_DIR CU_FILE
+#   [RENDER_KIND=alerts RULE_FILE=OUT] render-newest.sh CONFIG_REPO ENV_PREFIX GITOPS_DIR CU_FILE
 #
 # CONFIG_REPO  OCI repository of the AppConfig artifacts, the ConfigUpdater's
-#              spec.source.repository (registry.example.com/shop/api-config)
+#              spec.source.repository (registry.example.com/shop/api-config);
+#              with RENDER_KIND=alerts, the repository of the alert rule
+#              artifacts (registry.example.com/shop/api-alerts)
 # ENV_PREFIX   tag prefix of the environment (dev)
 # GITOPS_DIR   GitOps checkout that render writes into
 # CU_FILE      ConfigUpdater file, kept in the checkout outside every overlay
@@ -16,6 +19,13 @@
 # zeros> and DIGEST=<AppConfig manifest digest> on success. The header of
 # every app-config/kustomization.yaml records CONFIG_REPO:<tag> and that
 # digest.
+#
+# RENDER_KIND=alerts renders alert rules instead: the artifact holds
+# alert-rules.yaml, pushed with artifact type
+# application/vnd.ngdmquannn.configupdater.alertrules.v1+yaml, and the
+# script runs configupdater render-alerts with --rule-file RULE_FILE, never
+# lint. RULE_FILE is where the rule file for promtool goes. RENDER_KIND
+# defaults to config.
 #
 # Two tags with the highest seq fail the job; publish a higher seq to go on.
 # A tie below it doesn't matter. One tag with a huge seq pins the
@@ -37,8 +47,17 @@ set -eu
 export LC_ALL=C
 
 err() { printf 'render-newest: %s\n' "$*" >&2; }
-[ $# -eq 4 ] || { err "usage: render-newest.sh CONFIG_REPO ENV_PREFIX GITOPS_DIR CU_FILE"; exit 2; }
+[ $# -eq 4 ] || { err "usage: [RENDER_KIND=alerts RULE_FILE=OUT] render-newest.sh CONFIG_REPO ENV_PREFIX GITOPS_DIR CU_FILE"; exit 2; }
 config_repo=$1 env_prefix=$2 gitops_dir=$3 cu_file=$4
+case ${RENDER_KIND:-config} in
+  config) kind=config name=app-config.yaml ;;
+  alerts)
+    kind=alerts name=alert-rules.yaml
+    rule_file=${RULE_FILE-}
+    case $rule_file in '' | -*) err "set RULE_FILE to the path of the rule file for promtool"; exit 2 ;; esac
+    ;;
+  *) err "RENDER_KIND must be config or alerts"; exit 2 ;;
+esac
 for t in oras configupdater sed sort mktemp; do
   command -v "$t" >/dev/null || { err "$t not found"; exit 2; }
 done
@@ -84,17 +103,23 @@ err "rendering $config_repo:$tag ($digest)"
 mkdir "$work/pull"
 # shellcheck disable=SC2086
 oras pull ${ORAS_FLAGS-} -o "$work/pull" "$config_repo@$digest" >/dev/null || { err "can't pull $config_repo@$digest"; exit 2; }
-file=$work/pull/app-config.yaml
+file=$work/pull/$name
 if [ -L "$file" ] || [ ! -f "$file" ]; then
-  err "$config_repo:$tag has no regular file app-config.yaml"; exit 1
+  err "$config_repo:$tag has no regular file $name"; exit 1
 fi
 
 # Show which build checks the file. Before v0.1.1 configupdater had no
 # version command, so a failure here doesn't stop the job.
 configupdater version >&2 || true
-# configupdater exits 0, 1 or 2; exit passes its status on.
-configupdater lint "$file" || exit
-configupdater render --config "$cu_file" --gitops "$gitops_dir" \
-  --source "$config_repo:$tag" --digest "$digest" "$file" || exit
+# configupdater exits 0, 1 or 2; exit passes its status on. render-alerts
+# applies every check itself; lint knows only AppConfig files.
+if [ "$kind" = alerts ]; then
+  configupdater render-alerts --config "$cu_file" --gitops "$gitops_dir" \
+    --source "$config_repo:$tag" --digest "$digest" --rule-file "$rule_file" "$file" || exit
+else
+  configupdater lint "$file" || exit
+  configupdater render --config "$cu_file" --gitops "$gitops_dir" \
+    --source "$config_repo:$tag" --digest "$digest" "$file" || exit
+fi
 seq=$(printf '%s\n' "$seq" | sed 's/^0*\([0-9]\)/\1/')
 printf 'TAG=%s\nSEQ=%s\nDIGEST=%s\n' "$tag" "$seq" "$digest"

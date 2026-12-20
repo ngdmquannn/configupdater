@@ -9,6 +9,11 @@
 # CONFIG_REGISTRY_USER/_PASSWORD  push access to CONFIG_REPO only
 # IMAGE_REGISTRY_USER/_PASSWORD   push access to IMAGE, to attach the flag schema
 #
+# Optional, for publish-alert-rules:
+# ALERTS_REPO               OCI repository for alert-rules.yaml artifacts, separate
+#                           from CONFIG_REPO; turn on tag immutability for it
+# ALERTS_REGISTRY_USER/_PASSWORD  push access to ALERTS_REPO only
+#
 # Optional, for trigger-render (see gitlab-render.yml):
 # RENDER_TRIGGER_TOKEN      pipeline trigger token of the GitOps project
 # GITOPS_PROJECT_ID         numeric ID of the GitOps project
@@ -23,6 +28,7 @@ variables:
   ALPINE_IMAGE: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
   APPCONFIG_TYPE: application/vnd.ngdmquannn.configupdater.appconfig.v1+yaml
   FLAGSCHEMA_TYPE: application/vnd.ngdmquannn.configupdater.flagschema.v1+json
+  ALERTRULES_TYPE: application/vnd.ngdmquannn.configupdater.alertrules.v1+yaml
 
 # Download the CLI and check it before extracting anything.
 .configupdater-cli:
@@ -111,16 +117,35 @@ publish-app-config:
         --artifact-type "$APPCONFIG_TYPE"
         "app-config.yaml:$APPCONFIG_TYPE"
 
+# Optional: publish the application's alert rules. The GitOps pipeline
+# checks them with configupdater render-alerts and promtool, so this job
+# only tags them the same way as the AppConfig: the highest seq wins.
+publish-alert-rules:
+  stage: publish
+  image: $ORAS_IMAGE
+  rules:
+    - if: $CI_COMMIT_REF_PROTECTED == "true" && $ALERTS_REPO
+      changes: [alert-rules.yaml]
+  script:
+    - printf '%s' "$ALERTS_REGISTRY_PASSWORD" | oras login "$REGISTRY_HOST" -u "$ALERTS_REGISTRY_USER" --password-stdin
+    - oras push "$ALERTS_REPO:${ENV_PREFIX}-${CI_PIPELINE_IID}-${CI_COMMIT_SHORT_SHA}"
+        --artifact-type "$ALERTRULES_TYPE"
+        "alert-rules.yaml:$ALERTRULES_TYPE"
+
 # Optional: start the GitOps pipeline now instead of at its next schedule.
 # It passes no variables, and the GitOps project accepts none, so the token
 # can start the render jobs there but can't change what they do.
 trigger-render:
   stage: publish
   image: $ALPINE_IMAGE
-  needs: [publish-app-config]
+  needs:
+    - job: publish-app-config
+      optional: true
+    - job: publish-alert-rules
+      optional: true
   rules:
     - if: $CI_COMMIT_REF_PROTECTED == "true" && $RENDER_TRIGGER_TOKEN
-      changes: [app-config.yaml]
+      changes: [app-config.yaml, alert-rules.yaml]
   script:
     - apk add --no-cache curl
     # Read the token from a file, so it stays out of the argument list.
