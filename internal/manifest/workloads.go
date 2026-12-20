@@ -18,7 +18,7 @@ import (
 type Container struct {
 	Kind    string   // workload kind
 	Name    string   // workload name
-	Index   int      // position in spec.template.spec.containers
+	Index   int      // position in the containers list ContainersPath names
 	Command []string // base command
 	Args    []string // base arguments
 	Env     []string // base env names
@@ -45,7 +45,7 @@ func Workloads(rm resmap.ResMap, w v1alpha1.Workload) ([]Container, error) {
 		if err != nil {
 			return nil, err
 		}
-		c, err := findContainer(obj, w.Container)
+		c, err := findContainer(obj, w.Kind, w.Container)
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", w.Kind, r.GetName(), err)
 		}
@@ -67,8 +67,12 @@ func nameMatches(w v1alpha1.Workload, name string) bool {
 	return ok
 }
 
-func findContainer(obj map[string]any, name string) (Container, error) {
-	containers, _ := dig(obj, "spec", "template", "spec", "containers").([]any)
+func findContainer(obj map[string]any, kind, name string) (Container, error) {
+	keys, ok := ContainersPath(kind)
+	if !ok {
+		return Container{}, fmt.Errorf("kind %q has no containers path", kind)
+	}
+	containers, _ := dig(obj, keys...).([]any)
 	for i, item := range containers {
 		m, _ := item.(map[string]any)
 		if m["name"] != name {

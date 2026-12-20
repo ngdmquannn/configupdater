@@ -113,3 +113,116 @@ func TestWorkloadsRejectUnsafeNames(t *testing.T) {
 		t.Fatal("a workload name that isn't a DNS-1123 subdomain should be an error")
 	}
 }
+
+const jobs = `apiVersion: batch/v1
+kind: Job
+metadata: {name: migrate}
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - {name: app, image: app:1, args: [--v=2]}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: nightly}
+spec:
+  schedule: "0 0 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          initContainers:
+            - {name: app, image: init:1}
+          containers:
+            - {name: proxy, image: proxy:1}
+            - {name: app, image: app:1, env: [{name: MODE, value: x}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: migrate}
+spec:
+  template:
+    spec:
+      containers:
+        - {name: proxy, image: proxy:1}
+        - {name: app, image: app:1}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: empty}
+spec: {}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: bare}
+spec: {schedule: "0 0 * * *"}
+`
+
+func jobsIn(t *testing.T, w v1alpha1.Workload) ([]Container, error) {
+	t.Helper()
+	root := t.TempDir()
+	write(t, root, map[string]string{
+		"dev/kustomization.yaml": "resources: [all.yaml]\n",
+		"dev/all.yaml":           jobs,
+	})
+	rm, err := buildDir(root, "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Workloads(rm, w)
+}
+
+func TestWorkloadsJob(t *testing.T) {
+	got, err := jobsIn(t, v1alpha1.Workload{Kind: "Job", Name: "migrate", Container: "app"})
+	want := []Container{{Kind: "Job", Name: "migrate", Index: 0, Args: []string{"--v=2"}, Image: "app:1"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("Workloads = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+func TestWorkloadsCronJobSecondContainer(t *testing.T) {
+	// The initContainer named app comes first in the manifest but isn't one
+	// of the containers ConfigUpdater patches.
+	got, err := jobsIn(t, v1alpha1.Workload{Kind: "CronJob", Name: "nightly", Container: "app"})
+	want := []Container{{Kind: "CronJob", Name: "nightly", Index: 1, Env: []string{"MODE"}, Image: "app:1"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("Workloads = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+func TestWorkloadsJobWithoutTemplate(t *testing.T) {
+	for _, w := range []v1alpha1.Workload{
+		{Kind: "Job", Name: "empty", Container: "app"},
+		{Kind: "CronJob", Name: "bare", Container: "app"},
+	} {
+		_, err := jobsIn(t, w)
+		want := w.Kind + " " + w.Name + `: no container named "app"`
+		if err == nil || err.Error() != want {
+			t.Errorf("Workloads(%s) = %v, want %q", w.Kind, err, want)
+		}
+	}
+}
+
+func TestWorkloadsKindSeparatesSameName(t *testing.T) {
+	got, err := jobsIn(t, v1alpha1.Workload{Kind: "Job", NameSelector: "mig*", Container: "app"})
+	if err != nil || len(got) != 1 || got[0].Kind != "Job" || got[0].Index != 0 {
+		t.Fatalf("Job selector = %+v, %v; want only the Job", got, err)
+	}
+	got, err = jobsIn(t, v1alpha1.Workload{Kind: "Deployment", Name: "migrate", Container: "app"})
+	if err != nil || len(got) != 1 || got[0].Kind != "Deployment" || got[0].Index != 1 {
+		t.Fatalf("Deployment = %+v, %v; want only the Deployment", got, err)
+	}
+}
+
+func TestFindContainerUnknownKind(t *testing.T) {
+	// A Pod has spec.containers, but no kind outside the table falls back
+	// to a guessed path.
+	obj := map[string]any{"spec": map[string]any{"template": map[string]any{"spec": map[string]any{
+		"containers": []any{map[string]any{"name": "app"}}}}}}
+	if c, err := findContainer(obj, "Pod", "app"); err == nil {
+		t.Errorf("findContainer(Pod) = %+v, want an error", c)
+	}
+}

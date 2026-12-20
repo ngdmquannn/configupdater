@@ -14,6 +14,9 @@ import (
 
 var workloadKinds = []string{"Deployment", "StatefulSet", "DaemonSet", "Rollout"}
 
+// WorkloadKinds returns the kinds a target's workloads may select.
+func WorkloadKinds() []string { return slices.Clone(workloadKinds) }
+
 // Validate checks the spec rules from the proposal's API section. The error
 // has one line per problem.
 func (cu *ConfigUpdater) Validate() error {

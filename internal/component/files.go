@@ -78,7 +78,11 @@ func Files(h Header, patches []Patch) (map[string][]byte, error) {
 	k := kustomization{APIVersion: "kustomize.config.k8s.io/v1alpha1", Kind: "Component", Patches: []patchRef{}}
 	for _, p := range patches {
 		name := p.FileName()
-		data, err := yaml.Marshal(operations(p))
+		ops, err := operations(p)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		data, err := yaml.Marshal(ops)
 		if err != nil {
 			return nil, err
 		}
@@ -98,9 +102,13 @@ func Files(h Header, patches []Patch) (map[string][]byte, error) {
 }
 
 // operations pins the container name at its index, then appends args and env,
-// creating each list first when the base container has none.
-func operations(p Patch) []op {
-	base := fmt.Sprintf("/spec/template/spec/containers/%d", p.Workload.Index)
+// creating each list first when the base container has none. The container
+// path depends on the workload kind.
+func operations(p Patch) ([]op, error) {
+	base, err := manifest.ContainerPointer(p.Workload.Kind, p.Workload.Index)
+	if err != nil {
+		return nil, err
+	}
 	ops := []op{{"test", base + "/name", p.Container}}
 	if len(p.Out.Args) > 0 && len(p.Workload.Args) == 0 {
 		ops = append(ops, op{"add", base + "/args", []string{}})
@@ -114,7 +122,7 @@ func operations(p Patch) []op {
 	for _, e := range p.Out.Env {
 		ops = append(ops, op{"add", base + "/env/-", map[string]string{"name": e.Name, "value": e.Value}})
 	}
-	return ops
+	return ops, nil
 }
 
 // check keeps every header field on one comment line: YAML also breaks
