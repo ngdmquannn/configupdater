@@ -1,5 +1,4 @@
-# Keeps Go modules, the pinned GitHub Actions and the image's base image
-# current. Pull requests go to develop, grouped weekly, with Conventional
+# Keeps Go modules, the pinned GitHub Actions and the image pins current. Pull requests go to develop, grouped weekly, with Conventional
 # Commits subjects. The scanners hack/install-scanner.sh pins are bumped by
 # hand.
 version: 2
@@ -33,8 +32,11 @@ updates:
       actions:
         patterns: ["*"]
 
-  # The base image in build/Dockerfile, pinned by digest. Dependabot reads
-  # every file in /build whose name contains "Dockerfile".
+  # The alpine image the rootfs stage of build/Dockerfile runs on, which
+  # installs the image's packages, and the pins in build/pins.Dockerfile,
+  # all by digest. Dependabot reads every file in /build whose name
+  # contains "Dockerfile". The Alpine packages themselves resolve at build
+  # time, so no pull request is needed for a package fix.
   - package-ecosystem: docker
     directory: /build
     target-branch: develop
