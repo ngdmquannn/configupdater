@@ -100,11 +100,12 @@ func TestRenderAlertsNoAlertsSection(t *testing.T) {
 
 func TestRenderAlertsUsageErrors(t *testing.T) {
 	gitops := copyTree(t, alertsGitops)
+	nested := editedCopy(t, alertsConfig, "configupdater.yaml", "    path: dev\n", "    path: envs/dev\n")
 	for name, args := range map[string][]string{
-		"no config":    {"render-alerts", "--gitops", gitops, alertsRules},
-		"no file":      {"render-alerts", "--config", alertsConfig, "--gitops", gitops},
-		"bad source":   {"render-alerts", "--config", alertsConfig, "--gitops", gitops, "--source", "a\nb", alertsRules},
-		"missing path": {"render-alerts", "--config", alertsConfig, "--gitops", t.TempDir(), alertsRules},
+		"no config":      {"render-alerts", "--gitops", gitops, alertsRules},
+		"no file":        {"render-alerts", "--config", alertsConfig, "--gitops", gitops},
+		"bad source":     {"render-alerts", "--config", alertsConfig, "--gitops", gitops, "--source", "a\nb", alertsRules},
+		"missing parent": {"render-alerts", "--config", nested, "--gitops", t.TempDir(), alertsRules},
 	} {
 		if code, _, _ := runCmd(t, args...); code != exitUsage {
 			t.Errorf("%s: exit %d, want %d", name, code, exitUsage)

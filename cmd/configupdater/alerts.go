@@ -5,7 +5,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 
 	"github.com/ngdmquannn/configupdater/api/v1alpha1"
@@ -65,7 +67,7 @@ func renderAlertsCommand(args []string, stdout, stderr io.Writer) int {
 	if _, err := h.Comment(); err != nil {
 		return fail("%v", err)
 	}
-	dir, err := alertsDir(*gitops, a.Path)
+	dir, create, err := alertsDir(*gitops, a.Path)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -97,6 +99,12 @@ func renderAlertsCommand(args []string, stdout, stderr io.Writer) int {
 			return code
 		}
 	}
+	if create {
+		// A directory in a Git checkout; Git records no directory modes.
+		if err := os.Mkdir(dir, 0o755); err != nil { // #nosec G301 -- see above
+			return fail("%s: %v", a.Path, err)
+		}
+	}
 	changed, err := component.WriteDir(filepath.Join(dir, alertrules.Dir), files)
 	if err != nil {
 		return fail("%s: %v", a.Path, err)
@@ -116,17 +124,34 @@ func renderAlertsCommand(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-// alertsDir returns gitops/path after checking that it is a directory
-// inside the checkout that neither is nor passes through a symlink.
-func alertsDir(gitops, path string) (string, error) {
-	dirs, err := manifest.Targets(gitops, path)
+// alertsDir returns gitops/p after checking that it is a directory inside
+// the checkout that neither is nor passes through a symlink. For the first
+// render of a new environment, p may be missing if its parent passes the
+// same check; create is then true and the caller makes the directory once
+// every check has passed.
+func alertsDir(gitops, p string) (dir string, create bool, err error) {
+	full := filepath.Join(gitops, filepath.FromSlash(p))
+	if _, err := os.Lstat(full); errors.Is(err, fs.ErrNotExist) {
+		if parent := path.Dir(p); parent != "." {
+			if _, err := checkedDir(gitops, parent); err != nil {
+				return "", false, err
+			}
+		}
+		return full, true, nil
+	}
+	dir, err = checkedDir(gitops, p)
+	return dir, false, err
+}
+
+func checkedDir(gitops, p string) (string, error) {
+	dirs, err := manifest.Targets(gitops, p)
 	if err != nil {
 		return "", fmt.Errorf("spec.alerts.path: %w", err)
 	}
-	if len(dirs) != 1 || dirs[0] != path {
-		return "", fmt.Errorf("spec.alerts.path %q must name one directory", path)
+	if len(dirs) != 1 || dirs[0] != p {
+		return "", fmt.Errorf("spec.alerts.path %q must name one directory", p)
 	}
-	return filepath.Join(gitops, filepath.FromSlash(path)), nil
+	return filepath.Join(gitops, filepath.FromSlash(p)), nil
 }
 
 // writeRuleFile writes the plain rule file for promtool. It holds no
