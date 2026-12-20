@@ -12,23 +12,28 @@ import (
 	"github.com/ngdmquannn/configupdater/internal/manifest"
 )
 
-// Write renders the Component into dir/app-config. It returns false and
-// touches nothing when the directory already holds exactly these files.
-// Otherwise it writes a fresh directory next to it and swaps it in, so stale
-// patches disappear. It refuses to write through a symlinked app-config.
+// Write renders the Component into dir/app-config with WriteDir.
 func Write(dir string, h Header, patches []Patch) (changed bool, err error) {
 	want, err := Files(h, patches)
 	if err != nil {
 		return false, err
 	}
-	target := filepath.Join(dir, manifest.ComponentDir)
+	return WriteDir(filepath.Join(dir, manifest.ComponentDir), want)
+}
+
+// WriteDir makes target hold exactly the files in want. It returns false
+// and touches nothing when it already does. Otherwise it writes a fresh
+// directory next to target and swaps it in, so stale files disappear. It
+// refuses to write through a symlinked target; the caller checks that the
+// parent directories are not symlinks.
+func WriteDir(target string, want map[string][]byte) (changed bool, err error) {
 	if info, err := os.Lstat(target); err == nil && !info.IsDir() {
 		return false, fmt.Errorf("%s is not a directory (a symlink?); refusing to write", target)
 	}
 	if same(target, want) {
 		return false, nil
 	}
-	tmp, err := os.MkdirTemp(dir, ".app-config-")
+	tmp, err := os.MkdirTemp(filepath.Dir(target), "."+filepath.Base(target)+"-")
 	if err != nil {
 		return false, err
 	}
