@@ -30,7 +30,7 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted a
   - [CI contract](#ci-contract)
   - [Reconciliation](#reconciliation)
   - [Rendering and write-back](#rendering-and-write-back)
-  - [Alert Rules](#alert-rules)
+  - [Alert rules](#alert-rules)
   - [Pull request mode](#pull-request-mode)
   - [Validation rules](#validation-rules)
   - [Rollback and suspend](#rollback-and-suspend)
@@ -69,7 +69,7 @@ The same CI path renders Prometheus alerting and recording rules that developers
 - Git stays the source of truth: every change is a commit, audit and rollback work as they already do, and the GitOps engine's self-heal never fights the controller.
 - Protected environments receive changes as pull requests with a readable, controller-generated diff.
 - Developers cannot touch infrastructure (images, resources, addresses, credentials) through this channel, and cannot read secrets they could not read before.
-- Developers change their alert rules without a ticket, and each environment receives a checked copy whose alerts carry only its own namespace.
+- Developers change their alert rules without a ticket, and each environment receives a checked copy whose alerts route only to its own namespace.
 
 ### Non-Goals
 
@@ -78,7 +78,7 @@ The same CI path renders Prometheus alerting and recording rules that developers
 - **Hot reload.** A flag change is a pod template change and therefore a rolling restart.
 - **Secret values.** Secrets stay in the existing secret store. ConfigUpdater can reference a secret by name (see `passthrough`) but never handles a value.
 - Deployment targets outside Kubernetes, such as Docker Compose. Without a GitOps engine there is nothing to sync a write-back commit, so the model does not carry over.
-- **PromQL parsing.** Alert expressions are handled as text; `promtool` in CI checks their syntax ([decision 0004](../decisions/0004-alert-rules-per-environment.md)).
+- **PromQL parsing.** Alert expressions are handled as text, with a lexer pass for brackets, ranges and `__name__` matchers; `promtool` in CI checks their syntax ([decision 0004](../decisions/0004-alert-rules-per-environment.md)).
 - Alertmanager configuration and alert routing, which stay with the platform team.
 - Webhooks, a UI, multi-cluster fan-out. Signature verification, GitHub pull requests and Helm values write-back are planned for later releases (see [Graduation Criteria](#graduation-criteria)).
 
@@ -113,7 +113,7 @@ An operator sets `spec.suspend: true`. The controller stops writing and keeps re
 - Values are rendered verbatim. The controller does not translate booleans: if the application only treats `"on"` as enabled, write `"on"`.
 - Removing a flag needs two steps: remove it from `app-config.yaml` first and from the code afterwards. Otherwise the image updater may deploy an image that no longer knows a flag the configuration still sets. The `lint` command in CI catches this before the image is published (see [CI contract](#ci-contract)).
 - The pull request gate is a review aid, not a security boundary. A developer can always change a flag's default in code and ship it as an image update.
-- Alert rules are scoped by rewriting their expressions, not by a cluster setting. The platform guarantees in [Alert Rules](#alert-rules) MUST hold, and an alert whose result has no `namespace` label never fires.
+- Alert rules are scoped by rewriting their expressions, not by a cluster setting. The platform guarantees in [Alert rules](#alert-rules) MUST hold, and an alert whose result has no `namespace` label never fires.
 
 ### Risks and Mitigations
 
@@ -128,9 +128,10 @@ An operator sets `spec.suspend: true`. The controller stops writing and keeps re
 | Forged or duplicate flag schema | More than one schema referrer for an image is treated as an error. |
 | Oversized or malicious input breaks the controller or the GitOps engine | Strict size limits, YAML 1.2 parsing with aliases rejected, control and bidirectional characters rejected. |
 | Text from developers is used to inject pull request commands | Pull request title and description contain only controller-generated text. |
-| A developer's alert rule fires on another environment's data | Every expression is wrapped so its result keeps only the environment's namespace; rules cannot set `namespace`. |
-| An alert pages the wrong team | `alerts.labels.set` adds routing labels that rules cannot declare; rule labels are deny-by-default. |
-| An annotation template runs its own query | Template actions that name `query` are rejected, and label values cannot contain `{{`. |
+| A developer's alert rule pages for another environment | Every expression is wrapped so its alerts route only to its own namespace; rules cannot set `namespace`. The rule can still read other namespaces' series. |
+| An alert pages the wrong team | `alerts.labels.set` adds routing labels that rules cannot declare; rule labels are deny-by-default. Routing uses only platform-set or reserved labels, because labels an expression outputs are not checked. |
+| An annotation template runs its own query | Annotations are parsed as Go templates and may call only allowlisted Prometheus template functions, without `query` and `tmpl`; label values cannot contain `{{`. |
+| An expression escapes the wrap or overloads Prometheus | A lexer check proves brackets balance before wrapping; `__name__` regex matchers, ranges over `alerts.maxRange` and subquery resolutions under `1m` are rejected; each group gets `limit`; Prometheus sets a sample limit and a query timeout. |
 | An alert never fires because its result dropped `namespace` | Not checked. Documented with a pattern for absence alerts; the failure is silent but never misroutes. |
 
 ## Design Details
@@ -275,12 +276,15 @@ spec:
 | `targets[].workloads[].schemaCheck` | `Enforce` \| `Warn` \| `Off` | no | `Enforce` | See [Reconciliation](#reconciliation). |
 | `interval` | duration | no | `2m` | Reconcile period. |
 | `suspend` | bool | no | `false` | Stop writing; keep updating status. |
-| `alerts` | object | no | | Alert rules for this environment, see [Alert Rules](#alert-rules). `source` and `targets` stay required. |
+| `alerts` | object | no | | Alert rules for this environment, see [Alert rules](#alert-rules). `source` and `targets` stay required. |
 | `alerts.path` | string | when `alerts` | | Directory in the GitOps repository, relative to its root, without `..` and not a glob. Output goes to `<path>/app-alerts/`. |
 | `alerts.namespace` | string | when `alerts` | | The environment's namespace, a DNS-1123 label. Every expression is scoped to it. |
-| `alerts.environments` | []string | when `alerts` | | Every environment a rule may skip. MUST contain `environment`. |
+| `alerts.environments` | []string | when `alerts` | | Every environment a rule may skip. MUST contain the value of `environment`. |
 | `alerts.severities` | []string | when `alerts` | | Allowed values of the `severity` label; at least one. |
 | `alerts.minInterval` | duration | no | `30s` | Smallest group `interval` accepted. |
+| `alerts.recordPrefix` | string | when `alerts` | | Prefix every `record` name starts with. MUST contain `:`, such as `api:`. |
+| `alerts.maxRange` | duration | no | `7d` | Longest range or subquery range an expression may use. |
+| `alerts.limit` | int | no | `100` | Written to each group's `limit`, from 1 to 10000. |
 | `alerts.rule.name` / `namespace` | string | when `alerts` | | Name and namespace of the rendered PrometheusRule. |
 | `alerts.rule.labels` | map[string]string | no | | Labels on the PrometheusRule object, such as the one the Prometheus rule selector expects. |
 | `alerts.labels.set` | map[string]{value, reason} | no | | Labels added to every alerting rule. `reason` is required; values cannot contain `{{`. |
@@ -372,7 +376,7 @@ metadata:
      alert-rules.yaml:application/vnd.ngdmquannn.configupdater.alertrules.v1+yaml
    ```
    The rules of item 1 for the sequence number, push credentials and tag immutability apply.
-7. **Render alert rules**: a job in the GitOps repository's pipeline picks the alert tag with the highest `seq` and runs `configupdater render-alerts --source "$ALERTS_REPO:<tag>" --digest <digest> --rule-file <file>`. A second job, without credentials, runs `promtool check rules --lint-fatal` on that file from `prom/prometheus` pinned by digest, at the cluster's Prometheus minor version. Only then does a third job push `configupdater-alerts/<name>` and open or update a merge request. It MUST publish nothing when either check fails or the tree is unchanged.
+7. **Render alert rules**: a job in the GitOps repository's pipeline picks the tag with the highest `seq` in `ALERTS_REPO`, a CI variable in v0.2.0 with no `ConfigUpdater` field yet, and runs `configupdater render-alerts --source "$ALERTS_REPO:<tag>" --digest <digest> --rule-file <file>`. A second job, without credentials, runs `promtool check rules --lint-fatal` on the developer's file and on that file, from `prom/prometheus` pinned by digest, at the cluster's Prometheus minor version. Only then does a third job, `propose-mr.sh`, push `configupdater-alerts/<name>` and open or update a merge request. It MUST publish nothing when either check fails or the tree is unchanged.
 
 ### Reconciliation
 
@@ -402,13 +406,14 @@ Failures are all-or-nothing per `ConfigUpdater`, so the target branch always ref
 
 ### Rendering and write-back
 
-- The controller owns `<dir>/app-config/` and, for alert rules, `<alerts.path>/app-alerts/` ([decision 0004](../decisions/0004-alert-rules-per-environment.md)), and nothing else. The directory is a Kustomize `Component`: a `kustomization.yaml` plus one JSON 6902 patch per workload. The platform team enables it once per overlay with `components: [app-config]`.
+- The controller owns `<dir>/app-config/` and nothing else. The directory is a Kustomize `Component`: a `kustomization.yaml` plus one JSON 6902 patch per workload. The platform team enables it once per overlay with `components: [app-config]`.
+- For alert rules, `render-alerts` also owns `<alerts.path>/app-alerts/`, a plain Kustomization, not a Component ([decision 0004](../decisions/0004-alert-rules-per-environment.md)).
 - Writing a Component is one implementation of an internal write-back interface. Writing to Helm values files, planned for `v1beta1`, will be a second one; the reconciliation and validation steps stay the same.
 - Each kind has one containers path: `spec.template.spec.containers`, or `spec.jobTemplate.spec.template.spec.containers` for a `CronJob`. Reading the base manifest, every patch operation and the check after rendering use that path. Only `containers` is patched; init and ephemeral containers are not. A kind without a path is an error.
 - Each patch starts with a `test` operation that pins the container name at the resolved index, followed by `add` operations that append to `args` or `env` (creating the list first when the base has none). If someone reorders containers, the build fails loudly instead of patching the wrong container. Strategic merge is not used because it cannot merge `env` by name on custom resources such as `Rollout`.
 - The tree is rendered from scratch on every reconcile. If the output is byte-identical, nothing is committed.
 - The controller MUST refuse to write through symlinks, MUST refuse target paths that are absolute or contain `..`, and MUST build with remote resources disabled.
-- Commits are authored by a dedicated identity (for example `configupdater[bot]`) and titled `config(<name>): <tag>`.
+- Commits are authored by a dedicated identity (for example `configupdater[bot]`) and titled `config(<name>): <tag>`, or `alerts(<name>): <tag>` for alert rules.
 
 Jobs and CronJobs ([decision 0003](../decisions/0003-job-and-cronjob-workloads.md)) need care from the GitOps engine, which ConfigUpdater does not configure. Observed with Argo CD 3.6.3 and its default client-side apply (`ServerSideApply=true` was not tested and is expected to fail with `field is immutable` too):
 
@@ -418,11 +423,11 @@ Jobs and CronJobs ([decision 0003](../decisions/0003-job-and-cronjob-workloads.m
 - A `CronJob` syncs without options. A change applies to the Jobs it creates afterwards, not to one already running.
 - ConfigUpdater adds nothing to the base manifest for this, and `render` prints no warning about it.
 
-### Alert Rules
+### Alert rules
 
-Developers own their alerting and recording rules; the platform team owns where they run and how alerts are routed ([decision 0004](../decisions/0004-alert-rules-per-environment.md)). `configupdater render-alerts` renders one developer rule file into one PrometheusRule for the `ConfigUpdater`'s environment. It reads `spec.alerts` and never `targets`, and `render` never reads `spec.alerts`, so neither can block the other.
+Developers own their alerting and recording rules; the platform team owns where they run and how alerts are routed ([decision 0004](../decisions/0004-alert-rules-per-environment.md)). `configupdater render-alerts` renders one developer rule file into one PrometheusRule for the `ConfigUpdater`'s environment. It reads `alerts` and never `targets`, and `render` never reads `alerts`, so neither can block the other.
 
-The platform team adds `spec.alerts` to the `ConfigUpdater` of each environment:
+The platform team adds `alerts` to the `ConfigUpdater` of each environment:
 
 ```yaml
 spec:
@@ -430,6 +435,7 @@ spec:
   alerts:
     path: alerts/api-prod
     namespace: api-prod
+    recordPrefix: "api:"
     environments:
       - dev
       - qc
@@ -438,7 +444,6 @@ spec:
     severities:
       - critical
       - warning
-    minInterval: 30s
     rule:
       name: api-prod
       namespace: monitoring
@@ -453,11 +458,12 @@ spec:
           value: cluster-a
           reason: routing and access control key on cluster, namespace and team
       allow:
-        - route
-        - service
+        - app_*
       deny:
-        - env
+        - app_internal
 ```
+
+In v0.2.0 the alert rules artifact comes from the repository the CI variable `ALERTS_REPO` names (see [CI contract](#ci-contract)); `alerts` has no field for it yet.
 
 The developer writes a standard Prometheus rule file, `alert-rules.yaml`, shared by every environment. A rule skips environments with the label `configupdater_skip_envs`:
 
@@ -478,24 +484,28 @@ groups:
 
 For one environment, `render-alerts`:
 
-1. Leaves out each rule whose `configupdater_skip_envs` names the environment and lists it in a comment, such as `# skipped in dev: ApiSlowerThanBaseline`. The label is removed from every output.
-2. Wraps every `expr`, recording rules included. The newline before `)` keeps a trailing `# comment` from swallowing the parenthesis:
+1. Runs the checks in [Validation rules](#validation-rules), including the lexer check that every `expr` balances its parentheses, brackets and braces outside strings and `#` comments. Without it, an expression such as `up) or (vector(1)` would escape the wrap.
+2. Leaves out each rule whose `configupdater_skip_envs` names the environment and lists it in a comment, such as `# skipped in dev: ApiSlowerThanBaseline`. The label is removed from every output.
+3. Wraps every `expr`, recording rules included. The newline before `)` keeps a trailing `# comment` from swallowing the parenthesis:
    ```text
    (
    api:request_latency_p95_ms / api:request_latency_p95_ms:median7d > 2
    ) and on (namespace) label_replace(vector(1), "namespace", "api-prod", "", "")
    ```
-3. Adds `alerts.labels.set` to alerting rules only. On a recording rule, a label would change the identity of the series it writes.
-4. Drops a group that has no rules left.
+4. Adds `alerts.labels.set` to alerting rules only. On a recording rule, a label would change the identity of the series it writes.
+5. Sets each group's `limit` to `alerts.limit`, so a rule whose result grows past it fails that evaluation.
+6. Drops a group that has no rules left.
 
-The wrap limits what a rule outputs, not what each selector reads. A rule that joins gateway metrics, which carry the gateway's namespace, and derives `namespace` with `label_replace` keeps working. Per-environment thresholds are two rules whose skip lists don't overlap.
+The wrap limits what a rule outputs, so its alerts route only to its own namespace. It doesn't limit what each selector reads: a rule can still read every namespace's series. A rule that joins gateway metrics, which carry the gateway's namespace, and derives `namespace` with `label_replace` keeps working. Per-environment thresholds are two rules whose skip lists don't overlap.
 
-**Outputs.** `<alerts.path>/app-alerts/` holds two files, each starting with the header that `render` writes:
+The label policy covers the labels a rule declares. It doesn't cover the labels an expression outputs, for example through `label_replace`, which is why guarantee 4 below limits what routing may use.
+
+**Outputs.** `<alerts.path>/app-alerts/` is a plain Kustomization, not a Component, with two files, each starting with the header that `render` writes:
 
 - `kustomization.yaml`: kind `Kustomization`, `resources: [prometheusrule.yaml]`
 - `prometheusrule.yaml`: the PrometheusRule named `alerts.rule.name` in `alerts.rule.namespace`, with `alerts.rule.labels`; expressions are written as literal blocks (`expr: |`)
 
-With `--rule-file FILE`, `render-alerts` also writes the rendered groups as a plain rule file, holding only `groups` and no `configupdater_` label, for `promtool`.
+With `--rule-file FILE`, `render-alerts` also writes the rendered groups as a plain rule file, holding only `groups` and no `configupdater_` label. CI runs `promtool check rules --lint-fatal` on it and on the developer's file.
 
 **Failures.** Problems use the format of `lint`, `file: environment/group/rule: message`. On any problem, nothing is written:
 
@@ -503,7 +513,7 @@ With `--rule-file FILE`, `render-alerts` also writes the rendered groups as a pl
 |---|---|---|
 | Invalid file: YAML, unknown field, limits | `alert-rules.yaml: line 3: YAML anchors and aliases are not allowed` | 1 |
 | Policy: the checks in [Validation rules](#validation-rules) | `alert-rules.yaml: prod/api-alerts/ApiErrorRateHigh: label cluster is set by the platform` | 1 |
-| Usage or I/O, or no `spec.alerts` | `spec.alerts is not set` | 2 |
+| Usage or I/O, or no `alerts` | `spec.alerts is not set` | 2 |
 | Invalid PromQL | reported by `promtool` in the next CI job | that job fails |
 
 A skipped rule is not a failure: it is listed in the output's comment and in the summary line on standard output.
@@ -511,12 +521,13 @@ A skipped rule is not a failure: it is listed in the output's comment and in the
 **Platform guarantees.** The wrap scopes a rule only when the platform team keeps these:
 
 1. Prometheus selects PrometheusRules in `alerts.rule.namespace` that carry `alerts.rule.labels`, and doesn't set `enforcedNamespaceLabel` there.
-2. Each environment's series carry `namespace=<alerts.namespace>`, or the rule derives it. `honorLabels` stays on for kube-state-metrics and cAdvisor.
-3. Each `app-alerts/` directory is listed only by the Argo CD Application of the cluster hosting that environment.
-4. Alert routing keys on `namespace`, `team` and `cluster`, and `alerts.labels.set` provides `team` and `cluster`.
-5. The render job runs in the GitOps repository's pipeline ([decision 0002](../decisions/0002-render-in-ci.md)).
+2. Each environment's series carry `namespace=<alerts.namespace>`, or the rule derives it. `honorLabels` stays on for kube-state-metrics and cAdvisor, and off for application ServiceMonitors and PodMonitors, so an application can't export series labelled with another namespace.
+3. Each `app-alerts/` directory is listed only by the monitoring kustomization an Argo CD Application syncs on the cluster hosting that environment.
+4. Alertmanager routes, inhibitions and silences use only platform-set or reserved labels: `alerts.labels.set` keys such as `team` and `cluster`, and `namespace` and `alertname`.
+5. Prometheus sets `--query.max-samples` and `--query.timeout`, which bound every rule evaluation.
+6. The render job runs in the GitOps repository's pipeline ([decision 0002](../decisions/0002-render-in-ci.md)).
 
-**Never fires.** A rule whose result has no `namespace` label, such as an aggregation that drops it or a bare `absent()`, never fires. Nothing checks for this; it is silent but never routes to the wrong team. For an absence alert, keep `namespace` in the result:
+**Never fires.** A rule whose result has no `namespace` label, such as an aggregation that drops it or a bare `absent()`, never fires. Nothing checks for this; it is silent but never routes to another namespace. For an absence alert, keep `namespace` in the result:
 
 ```promql
 group by (namespace) (kube_namespace_labels{namespace=~".+"})
@@ -527,15 +538,19 @@ Each environment's rule evaluates its inner expression across every namespace on
 
 ### Pull request mode
 
-- There is at most one open merge request per `ConfigUpdater`, from the fixed branch `configupdater/<metadata.name>`. Newer configurations force-push that branch.
+- There is at most one open configuration merge request per `ConfigUpdater`, from the fixed branch `configupdater/<metadata.name>`, and at most one alert merge request, from `configupdater-alerts/<metadata.name>`. Newer artifacts force-push the branch.
 - With GitLab, the merge request is created and updated through [push options](https://docs.gitlab.com/ee/user/project/push_options.html), so the bot needs only a Developer token with `write_repository`, not `api`.
 - Title and description are built from controller-generated text only: digests, the source commit SHA, the per-workload diff, the schema check result. Developer-controlled text such as commit messages is never included, which rules out quick-action injection.
 - A merge request closed without merging is not reopened for the same digest.
-- The `configupdater/*` branches SHOULD be protected so that only the bot can push to them.
-- Alert rules ([Alert Rules](#alert-rules)) use their own fixed branch, `configupdater-alerts/<metadata.name>`. Their title and description list only the source reference, the digest, the GitOps commit and the changed directories, never rule names, expressions, labels or annotations.
-- Alert merge requests MAY merge automatically ([decision 0005](../decisions/0005-alert-merge-requests-merge-automatically.md)). With `AUTO_MERGE=1`, the push adds `-o merge_request.merge_when_pipeline_succeeds`. Configuration merge requests MUST NOT: `AUTO_MERGE` with kind `config` is a usage error, exit status 2.
-- Before an alert merge request merges automatically, four gates pass: `render-alerts` and `promtool check rules --lint-fatal` in the protected-branch pipeline before any push; a refusal to push a diff outside `**/app-alerts/kustomization.yaml` and `**/app-alerts/prometheusrule.yaml`; an `alerts-mr-check` job in the merge request pipeline that repeats that path check; and the project setting "Pipelines must succeed".
-- With `AUTO_MERGE`, `configupdater-alerts/*` MUST be pushable only by the bot, and the bot MUST be allowed to merge into the target branch. GitLab Free can't limit a branch to one user, so leave `AUTO_MERGE` unset there.
+- The `configupdater/*` and `configupdater-alerts/*` branches SHOULD be protected so that only the bot can push to them.
+- Alert merge requests ([alert rules](#alert-rules)) list only the source reference, the digest, the GitOps commit and the changed directories, never rule names, expressions, labels or annotations.
+- Alert merge requests MAY merge automatically ([decision 0005](../decisions/0005-alert-merge-requests-merge-automatically.md)). With `AUTO_MERGE=1`, `propose-mr.sh` adds the push option `merge_request.merge_when_pipeline_succeeds`, or `merge_request.auto_merge` on newer GitLab versions, as `AUTO_MERGE_OPTION` selects. Configuration merge requests MUST NOT: `AUTO_MERGE=1` with kind `config` is a usage error, exit status 2.
+- Before an alert merge request merges automatically, four gates pass:
+  1. `promtool check rules --lint-fatal` on the developer's file, `render-alerts`, and `promtool` on the rendered rules, in the protected-branch pipeline before any push.
+  2. `propose-mr.sh` refuses to push a diff outside `**/app-alerts/kustomization.yaml` and `**/app-alerts/prometheusrule.yaml`.
+  3. An `alerts-mr-check` job in the merge request pipeline allows changes only in this `ConfigUpdater`'s `<alerts.path>/app-alerts/`, with a `kustomization.yaml` of fixed content.
+  4. The project settings "Pipelines must succeed" on and "Skipped pipelines are considered successful" off. `propose-mr.sh` reads both through the GitLab API and refuses `AUTO_MERGE=1` otherwise.
+- With `AUTO_MERGE=1`, `configupdater-alerts/*` MUST be pushable only by the bot, the bot MUST be allowed to merge into the target branch, and the project's CI configuration path SHOULD point at a file in a separate project. GitLab Free can't limit a branch to one user, so leave `AUTO_MERGE` unset there.
 
 ### Validation rules
 
@@ -550,14 +565,15 @@ These always apply and cannot be relaxed by `policy`:
 - Reserved env names are always rejected, in any letter case, including `LD_*`, `DYLD_*`, `*_PROXY`, `SSL_CERT_*`, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, `NODE_OPTIONS`, `NODE_EXTRA_CA_CERTS`, `GODEBUG`, `GLIBC_TUNABLES`, `GCONV_PATH`, `SSLKEYLOGFILE`, `BASH_ENV`, `PYTHONPATH`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `PATH` and `HOME`.
 - Values that look like credentials (common token prefixes anywhere in the value, AWS key IDs, JWTs, private key headers) are rejected. This is a safety net; the primary control is a secret scanner in CI.
 
-Alert rule files ([Alert Rules](#alert-rules)) get these checks, on the YAML only; `promtool` checks PromQL in CI:
+Alert rule files ([alert rules](#alert-rules)) get these checks, on the YAML and a lexer pass over each expression; `promtool` checks PromQL in CI:
 
-- Format: strict YAML as for AppConfig; only `groups`, and in each rule exactly one of `alert` and `record`. Annotations, `for` and `keep_firing_for` only on alerting rules.
+- Format: strict YAML as for AppConfig; only `groups`; in each group only `name`, `interval` and `rules`; in each rule exactly one of `alert` and `record`. Annotations, `for` and `keep_firing_for` only on alerting rules.
 - Groups: names unique and matching `^[A-Za-z0-9][A-Za-z0-9 ._:-]{0,127}$`; `interval` set and at least `alerts.minInterval`.
-- Names: alerts match `^[A-Za-z_][A-Za-z0-9_]*$`, records `^[A-Za-z_:][A-Za-z0-9_:]*$`. `for` and `keep_firing_for` are Prometheus durations.
+- Names: alerts match `^[A-Za-z_][A-Za-z0-9_]*$`, records `^[A-Za-z_:][A-Za-z0-9_:]*$` and start with `alerts.recordPrefix`; `ALERTS` and `ALERTS_FOR_STATE` are rejected. `for` and `keep_firing_for` are Prometheus durations.
 - Alerts: a `severity` label from `alerts.severities` and a non-empty `annotations.summary`.
 - Labels: `__*`, `namespace`, `alertname`, `configupdater_*` and every `alerts.labels.set` key are reserved. Other names must match `alerts.labels.allow` and not `alerts.labels.deny`. Label values cannot contain `{{`.
-- Annotations: a `{{ ... }}` action that contains the identifier `query` is rejected, since it would run its own query across every namespace.
+- Expressions: a lexer that knows quoted strings, backtick strings and `#` comments proves that parentheses, brackets and braces balance. A matcher on `__name__` with `=~` or `!~` is rejected. Every range, subquery ranges included, is at most `alerts.maxRange`, and every subquery resolution is at least `1m`.
+- Annotations: each is parsed with Go's `text/template/parse`, and may call only functions from an allowlist of Prometheus template functions. `query` and `tmpl` are not on it, since they would run their own query across every namespace.
 - Characters: no format characters (Unicode Cf) anywhere; no control characters, except newline and tab in expressions and annotations.
 - Skips: every name in `configupdater_skip_envs` is in `alerts.environments`, without duplicates. A rule that skips every environment is rejected.
 - Limits: 64 KiB per file, 32 groups, 128 rules, 4 KiB per expression, 1 KiB per label or annotation value, 16 labels and 16 annotations per rule, 256 KiB of output.
@@ -598,11 +614,19 @@ Only the platform team should be able to create or edit `ConfigUpdater` objects;
 | Credential | Minimum scope |
 |---|---|
 | Registry | Pull on the configuration and image repositories (referrers included). Not shared with the GitOps engine. |
-| Git | `write_repository` on one GitOps repository, Developer role, scoped by Secret annotations. Not shared with the GitOps engine. |
-| CI push | Push on the configuration repository only, available to protected branches only. |
+| Git | `write_repository` on one GitOps repository, Developer role, scoped by Secret annotations. With `AUTO_MERGE=1`, it may also merge alert merge requests into the target branch. Not shared with the GitOps engine. |
+| CI push | Push on the configuration and alert rule repositories only, available to protected branches only. |
 | CI image push | Push on the image repository, used only to attach flag schemas. Kept separate from the configuration push credential. |
 
-**Alert merge requests that merge automatically** ([decision 0005](../decisions/0005-alert-merge-requests-merge-automatically.md)). The bot's Git token can then merge without a person. Whoever holds it can push a branch whose CI file drops `alerts-mr-check`, so the Argo CD AppProject that syncs `app-alerts/` is the last limit. It SHOULD allow only `monitoring.coreos.com/PrometheusRule` in the rule namespace. A valid but noisy rule deploys unreviewed; the fix is a roll-forward of the rule file.
+**Alert merge requests that merge automatically** ([decision 0005](../decisions/0005-alert-merge-requests-merge-automatically.md)). With `AUTO_MERGE=1`, whoever holds the bot's Git token can open a merge request that changes any path on the target branch and merge it. Mitigations:
+
+- Point the GitOps project's CI configuration path at a file in a separate project, so a pushed branch can't drop `alerts-mr-check`.
+- `alerts-mr-check` allows only this `ConfigUpdater`'s `<alerts.path>/app-alerts/` and a fixed `kustomization.yaml`.
+- `propose-mr.sh` refuses `AUTO_MERGE=1` unless "Pipelines must succeed" is on and "Skipped pipelines are considered successful" is off, checked through the API.
+- Require CODEOWNERS approval for every path outside `**/app-alerts/`, or write alert output to a separate GitOps repository.
+- The Argo CD AppProject that syncs `app-alerts/` SHOULD allow only `monitoring.coreos.com/PrometheusRule` in the rule namespace.
+
+A valid but noisy rule deploys unreviewed; the fix is a roll-forward of the rule file.
 
 **Threats explicitly out of scope for v1alpha1.** Artifact provenance beyond registry access control (cosign verification is planned for `v1beta1`), and a malicious developer who changes flag defaults in code.
 
@@ -614,13 +638,14 @@ Only the platform team should be able to create or edit `ConfigUpdater` objects;
 
 ### Distribution and installation
 
-One container image, `ghcr.io/ngdmquannn/configupdater`, built for `linux/amd64` and `linux/arm64` on a distroless non-root base. It contains a single binary with three subcommands:
+One container image, `ghcr.io/ngdmquannn/configupdater`, built for `linux/amd64` and `linux/arm64` on a distroless non-root base. It contains a single binary with four subcommands:
 
 | Command | Used by | Purpose |
 |---|---|---|
 | `configupdater controller` | the cluster | Runs the reconciler. |
 | `configupdater lint` | application CI | Validates `app-config.yaml` and checks it against a flag schema. |
 | `configupdater render` | developers, CI | Renders the Component for a `ConfigUpdater` and a local checkout of the GitOps repository, so a change can be previewed before it is published. Until the controller ships, CI runs it before publishing the change ([decision 0002](../decisions/0002-render-in-ci.md)). |
+| `configupdater render-alerts` | CI | Renders developer alert rules into a PrometheusRule for one environment, in `<alerts.path>/app-alerts/` ([decision 0004](../decisions/0004-alert-rules-per-environment.md)). |
 
 The same binary is published as archives on GitHub releases for people who prefer not to run CI jobs in a container.
 
@@ -663,7 +688,7 @@ Pods run with the `restricted` Pod Security Standard: non-root, read-only root f
 
 - **Unit**: rendering for `Env` and for each `argTemplate` shape, including passthrough; overrides merge; YAML 1.2 parsing (`on` stays a string); every validation rule, including leading dashes, case-insensitive env matching, reserved names and env collisions; tag ordering by `seq`; schema check outcomes, including missing and duplicate schemas.
 - **Kustomize**: generated Components build against fixtures for Deployment, Rollout, Job and CronJob (a CronJob whose selected container is not the first, next to an initContainer of the same name), with and without existing `args`/`env`; the `test` operation fails when containers are reordered; symlinks, `..` and remote resources are refused.
-- **Alert rules**: parsing, every check, the scope wrap with exact strings and with a trailing comment, skips, and `alerts.labels.set` on alerting rules only. The rendered example builds with Kustomize into two PrometheusRules, and CI runs `promtool check rules --lint-fatal` on it. The kind cluster has no PrometheusRule CRD, so there is no end-to-end case.
+- **Alert rules**: parsing, every check (unbalanced brackets inside and outside strings and comments, `__name__` regex matchers, ranges and subquery resolutions, `recordPrefix`, template functions), the scope wrap with exact strings and with a trailing comment, group `limit`, skips, and `alerts.labels.set` on alerting rules only. The rendered example builds with Kustomize into two PrometheusRules, and CI runs `promtool check rules --lint-fatal` on it. The kind cluster has no PrometheusRule CRD, so there is no end-to-end case.
 - **Controller** (envtest): conditions and reasons, Events, `suspend`, glob targets picking up new directories, guardrail violations.
 - **End to end** (kind + zot or Harbor + Gitea or GitLab): push, attach, lint, direct commit, merge request lifecycle including force-push updates and the no-reopen rule.
 - **End to end, CI path** (`hack/e2e/kind.sh`: kind, a plain-HTTP registry, Argo CD): render, OCI publish and sync, and rejected, unchanged and out-of-order configurations. A `Force=true` Job re-runs with new arguments after a change and not after a sync operation without one; a Job created from the CronJob gets the new arguments.
