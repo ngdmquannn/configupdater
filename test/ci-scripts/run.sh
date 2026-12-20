@@ -876,5 +876,41 @@ check_mr
 want_rc 1
 want_out "spec.alerts.rule.name"
 
+# check-bot-mr.sh
+
+# bot_mr USER BRANCH [MAP] runs the guard as the merge request pipeline
+# would, with alerts-bot as ALERTS_BOT_USER.
+bot_mr() {
+  out=$(PATH="$t/bin" sh "$root/examples/ci/check-bot-mr.sh" alerts-bot "$1" "$2" \
+    "${3-shop-api-dev=configupdater/dev.yaml shop-api-prod=configupdater/prod.yaml}" 2>&1)
+  rc=$?
+}
+
+start "the bot guard lets other users' merge requests through"
+bot_mr developer feature/x
+want_rc 0
+bot_mr developer configupdater-alerts/anything
+want_rc 0
+
+start "the bot guard passes the alerts bot on a known alerts branch"
+bot_mr alerts-bot configupdater-alerts/shop-api-prod
+want_rc 0
+want_out "configupdater/prod.yaml"
+
+start "the bot guard fails the alerts bot anywhere else"
+for b in feature/x configupdater/shop-api-prod configupdater-alerts/shop-api configupdater-alerts/other \
+  configupdater-alerts/shop-api-prod/x configupdater-alerts/ main; do
+  bot_mr alerts-bot "$b"
+  want_rc 1
+  want_out "alerts bot"
+done
+bot_mr alerts-bot configupdater-alerts/shop-api-prod "shop-api-prod-2=configupdater/prod.yaml"
+want_rc 1
+
+start "the bot guard needs ALERTS_BOT_USER"
+out=$(PATH="$t/bin" sh "$root/examples/ci/check-bot-mr.sh" "" developer feature/x "shop-api-prod=configupdater/prod.yaml" 2>&1); rc=$?
+want_rc 2
+want_out "ALERTS_BOT_USER"
+
 [ "$failed" = 0 ] && echo "ok: $n script tests"
 exit "$failed"
