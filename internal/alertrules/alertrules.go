@@ -27,10 +27,12 @@ type File struct {
 	Groups []Group
 }
 
-// Group is one rule group. Line is where it starts in the file.
+// Group is one rule group. Line is where it starts in the file. Limit is
+// zero in a parsed file; Render sets it from spec.alerts.limit.
 type Group struct {
 	Name     string
 	Interval string
+	Limit    int
 	Rules    []Rule
 	Line     int
 }
