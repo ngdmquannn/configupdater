@@ -57,9 +57,8 @@ var templateErrorPrefix = regexp.MustCompile(`^template: [^:]*:[0-9]+:( [0-9]+:)
 // expands it on every evaluation, so besides keeping out functions such as
 // query, which would run PromQL with Prometheus's own access, it allows
 // only text, actions, if and with, and pipelines of field accesses,
-// constants and allowed functions. Variables, range, define, template and
-// block are rejected, and printf and reReplaceAll only take arguments
-// whose output stays close to the size of their input.
+// constants and allowed functions, and it bounds what the annotation can
+// expand to (see walker).
 func checkTemplate(text string) error {
 	trees, err := parse.Parse("annotation", templateDefs+text, "{{", "}}", templateFuncs)
 	if err != nil {
@@ -68,30 +67,45 @@ func checkTemplate(text string) error {
 	if len(trees) != 1 {
 		return errors.New("define and block are not allowed")
 	}
-	return checkNodes(trees["annotation"].Root.Nodes[defNodes:])
+	w := &walker{}
+	if err := w.nodes(trees["annotation"].Root.Nodes[defNodes:], dataDot); err != nil {
+		return err
+	}
+	if w.total > maxExpansion {
+		return fmt.Errorf("can expand to more than %d KiB with %d KiB label values; print fewer labels or escape less", maxExpansion>>10, labelBytes>>10)
+	}
+	return nil
 }
 
-func checkNodes(nodes []parse.Node) error {
+// walker checks every node and adds up the most each can print. Every
+// node runs at most once, because range is rejected.
+type walker struct{ total int64 }
+
+func (w *walker) nodes(nodes []parse.Node, dot int64) error {
 	for _, n := range nodes {
-		if err := checkNode(n); err != nil {
+		if err := w.node(n, dot); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func checkNode(n parse.Node) error {
+// node checks n. dot is the size of the dot, or dataDot.
+func (w *walker) node(n parse.Node, dot int64) error {
 	switch n := n.(type) {
-	case *parse.TextNode, *parse.CommentNode:
-		return nil
+	case *parse.TextNode:
+		w.total = capped(w.total + int64(len(n.Text)))
+	case *parse.CommentNode:
 	case *parse.ActionNode:
-		return checkPipe(n.Pipe, false, false)
+		size, err := w.pipe(n.Pipe, dot, false, false)
+		w.total = capped(w.total + size)
+		return err
 	case *parse.IfNode:
-		return checkBranch(&n.BranchNode, false)
+		return w.branch(&n.BranchNode, dot, false)
 	case *parse.WithNode:
-		return checkBranch(&n.BranchNode, true)
+		return w.branch(&n.BranchNode, dot, true)
 	case *parse.ListNode:
-		return checkNodes(n.Nodes)
+		return w.nodes(n.Nodes, dot)
 	case *parse.RangeNode:
 		return errors.New("range is not allowed")
 	case *parse.TemplateNode:
@@ -99,107 +113,59 @@ func checkNode(n parse.Node) error {
 	default:
 		return fmt.Errorf("%s is not allowed", n)
 	}
+	return nil
 }
 
-func checkBranch(b *parse.BranchNode, with bool) error {
-	if err := checkPipe(b.Pipe, true, with); err != nil {
+// branch checks an if or a with. Both of its lists count, and in a with
+// the dot of the first list is the value of the pipeline.
+func (w *walker) branch(b *parse.BranchNode, dot int64, with bool) error {
+	size, err := w.pipe(b.Pipe, dot, true, with)
+	if err != nil {
 		return err
 	}
-	if err := checkNode(b.List); err != nil {
+	inner := dot
+	if with {
+		inner = size
+	}
+	if err := w.node(b.List, inner); err != nil {
 		return err
 	}
 	if b.ElseList != nil {
-		return checkNode(b.ElseList)
+		return w.node(b.ElseList, dot)
 	}
 	return nil
 }
 
-// checkPipe checks a pipeline. branch is true for the pipeline of an if or
-// a with, and with for a with.
-func checkPipe(p *parse.PipeNode, branch, with bool) error {
+// pipe checks a pipeline and returns the most it can print. branch is
+// true for the pipeline of an if or a with, and with for a with.
+func (w *walker) pipe(p *parse.PipeNode, dot int64, branch, with bool) (int64, error) {
 	if len(p.Decl) > 0 || p.IsAssign {
-		return errors.New("variable declarations and assignments are not allowed")
+		return 0, errors.New("variable declarations and assignments are not allowed")
 	}
 	n := 0
-	for _, c := range p.Cmds {
+	var size int64
+	for i, c := range p.Cmds {
 		name, err := checkCommand(c)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		if branch {
 			if err := checkBranchCommand(name, c); err != nil {
-				return err
+				return 0, err
 			}
 		}
 		if growing[name] {
 			n++
 		}
+		if size, err = commandSize(c, name, dot, size, i > 0); err != nil {
+			return 0, err
+		}
 	}
 	switch {
 	case with && n > 0:
-		return errors.New("with may not call printf, reReplaceAll, html, js, urlquery, graphLink or tableLink")
+		return 0, errors.New("with may not call printf, reReplaceAll, html, js, urlquery, graphLink or tableLink")
 	case n > 1:
-		return errors.New("a pipeline may call only one of printf, reReplaceAll, html, js, urlquery, graphLink and tableLink")
+		return 0, errors.New("a pipeline may call only one of printf, reReplaceAll, html, js, urlquery, graphLink and tableLink")
 	}
-	return nil
-}
-
-// checkBranchCommand allows, in the pipeline of an if or a with, only a
-// field or variable access, a constant, or a call to a function in
-// scalarFuncs.
-func checkBranchCommand(name string, c *parse.CommandNode) error {
-	if name != "" {
-		if scalarFuncs[name] == nil {
-			return fmt.Errorf("if and with may not call %s; it doesn't return a string or a number", name)
-		}
-		return nil
-	}
-	switch c.Args[0].(type) {
-	case *parse.FieldNode, *parse.VariableNode, *parse.StringNode, *parse.NumberNode, *parse.BoolNode:
-		return nil
-	}
-	return fmt.Errorf("if and with may not take %s", c.Args[0])
-}
-
-// checkCommand checks one command of a pipeline and returns the function
-// it calls, if any.
-func checkCommand(c *parse.CommandNode) (string, error) {
-	name := ""
-	if id, ok := c.Args[0].(*parse.IdentifierNode); ok {
-		name = id.Ident
-	}
-	switch name {
-	case "printf":
-		format, ok := stringArg(c.Args, 1)
-		if !ok {
-			return "", errors.New("printf needs a constant format")
-		}
-		if err := checkFormat(format); err != nil {
-			return "", err
-		}
-	case "reReplaceAll":
-		if err := checkReplace(c.Args); err != nil {
-			return "", err
-		}
-	}
-	for _, a := range c.Args[min(1, len(c.Args)):] {
-		if err := checkArg(a); err != nil {
-			return "", err
-		}
-	}
-	if name == "" {
-		return "", checkArg(c.Args[0])
-	}
-	return name, nil
-}
-
-func checkArg(a parse.Node) error {
-	switch a := a.(type) {
-	case *parse.FieldNode, *parse.VariableNode, *parse.DotNode, *parse.StringNode, *parse.NumberNode, *parse.BoolNode, *parse.IdentifierNode:
-		return nil
-	case *parse.PipeNode:
-		return errors.New("parenthesized pipelines are not allowed as arguments")
-	default:
-		return fmt.Errorf("argument %s is not allowed", a)
-	}
+	return size, nil
 }

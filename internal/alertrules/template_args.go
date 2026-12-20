@@ -85,3 +85,63 @@ func checkFormat(f string) error {
 	}
 	return nil
 }
+
+// checkBranchCommand allows, in the pipeline of an if or a with, only a
+// field or variable access, a constant, or a call to a function in
+// scalarFuncs.
+func checkBranchCommand(name string, c *parse.CommandNode) error {
+	if name != "" {
+		if scalarFuncs[name] == nil {
+			return fmt.Errorf("if and with may not call %s; it doesn't return a string or a number", name)
+		}
+		return nil
+	}
+	switch c.Args[0].(type) {
+	case *parse.FieldNode, *parse.VariableNode, *parse.StringNode, *parse.NumberNode, *parse.BoolNode:
+		return nil
+	}
+	return fmt.Errorf("if and with may not take %s", c.Args[0])
+}
+
+// checkCommand checks one command of a pipeline and returns the function
+// it calls, if any.
+func checkCommand(c *parse.CommandNode) (string, error) {
+	name := ""
+	if id, ok := c.Args[0].(*parse.IdentifierNode); ok {
+		name = id.Ident
+	}
+	switch name {
+	case "printf":
+		format, ok := stringArg(c.Args, 1)
+		if !ok {
+			return "", errors.New("printf needs a constant format")
+		}
+		if err := checkFormat(format); err != nil {
+			return "", err
+		}
+	case "reReplaceAll":
+		if err := checkReplace(c.Args); err != nil {
+			return "", err
+		}
+	}
+	for _, a := range c.Args[min(1, len(c.Args)):] {
+		if err := checkArg(a); err != nil {
+			return "", err
+		}
+	}
+	if name == "" {
+		return "", checkArg(c.Args[0])
+	}
+	return name, nil
+}
+
+func checkArg(a parse.Node) error {
+	switch a := a.(type) {
+	case *parse.FieldNode, *parse.VariableNode, *parse.DotNode, *parse.StringNode, *parse.NumberNode, *parse.BoolNode, *parse.IdentifierNode:
+		return nil
+	case *parse.PipeNode:
+		return errors.New("parenthesized pipelines are not allowed as arguments")
+	default:
+		return fmt.Errorf("argument %s is not allowed", a)
+	}
+}
