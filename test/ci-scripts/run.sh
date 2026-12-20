@@ -846,6 +846,10 @@ for change in \
   "$r|s/^kind: PrometheusRule\$/kind: ConfigMap/" \
   "$r|s/^apiVersion: .*/apiVersion: monitoring.coreos.com\\/v1alpha1/" \
   "$r|s/^  name: shop-api-alerts\$/  name: other/" \
+  "$r|/^  name: shop-api-alerts\$/d" \
+  "$r|/^  namespace: monitoring\$/d" \
+  "$r|s/^  namespace: monitoring\$/  name: shop-api-alerts\\
+  namespace: monitoring/" \
   "$r|s/^  namespace: monitoring\$/  namespace: kube-system/" \
   "$r|s/^  labels:\$/  annotations: {}\\
   labels:/" \
