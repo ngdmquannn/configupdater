@@ -523,7 +523,7 @@ A skipped rule is not a failure: it is listed in the output's comment and in the
 1. Prometheus selects PrometheusRules in `alerts.rule.namespace` that carry `alerts.rule.labels`, and doesn't set `enforcedNamespaceLabel` there.
 2. Each environment's series carry `namespace=<alerts.namespace>`, or the rule derives it. `honorLabels` stays on for kube-state-metrics and cAdvisor, and off for application ServiceMonitors and PodMonitors, so an application can't export series labelled with another namespace.
 3. Each `app-alerts/` directory is listed only by the monitoring kustomization an Argo CD Application syncs on the cluster hosting that environment.
-4. Alertmanager routes, inhibitions and silences use only platform-set or reserved labels: `alerts.labels.set` keys such as `team` and `cluster`, and `namespace` and `alertname`.
+4. Alertmanager routes, inhibitions and silences use only platform-set or reserved labels: `alerts.labels.set` keys such as `team` and `cluster`, `namespace`, `alertname`, and `severity`, whose values are limited to `alerts.severities`.
 5. Prometheus sets `--query.max-samples` and `--query.timeout`, which bound every rule evaluation.
 6. The render job runs in the GitOps repository's pipeline ([decision 0002](../decisions/0002-render-in-ci.md)).
 
@@ -572,7 +572,7 @@ Alert rule files ([alert rules](#alert-rules)) get these checks, on the YAML and
 - Names: alerts match `^[A-Za-z_][A-Za-z0-9_]*$`, records `^[A-Za-z_:][A-Za-z0-9_:]*$` and start with `alerts.recordPrefix`; `ALERTS` and `ALERTS_FOR_STATE` are rejected. `for` and `keep_firing_for` are Prometheus durations.
 - Alerts: a `severity` label from `alerts.severities` and a non-empty `annotations.summary`.
 - Labels: `__*`, `namespace`, `alertname`, `configupdater_*` and every `alerts.labels.set` key are reserved. Other names must match `alerts.labels.allow` and not `alerts.labels.deny`. Label values cannot contain `{{`.
-- Expressions: a lexer that knows quoted strings, backtick strings and `#` comments proves that parentheses, brackets and braces balance. A matcher on `__name__` with `=~` or `!~` is rejected. Every range, subquery ranges included, is at most `alerts.maxRange`, and every subquery resolution is at least `1m`.
+- Expressions: a lexer that knows quoted strings, backtick strings and `#` comments proves that parentheses, brackets and braces balance. A matcher on `__name__` with `=~` or `!~` is rejected. Every range, subquery ranges included, is at most `alerts.maxRange`, and every subquery states a resolution of at least `1m`; `[1h:]` is rejected, because it falls back to the evaluation interval.
 - Annotations: each is parsed with Go's `text/template/parse`, and may call only functions from an allowlist of Prometheus template functions. `query` and `tmpl` are not on it, since they would run their own query across every namespace.
 - Characters: no format characters (Unicode Cf) anywhere; no control characters, except newline and tab in expressions and annotations.
 - Skips: every name in `configupdater_skip_envs` is in `alerts.environments`, without duplicates. A rule that skips every environment is rejected.
