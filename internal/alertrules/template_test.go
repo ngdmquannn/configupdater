@@ -1,0 +1,79 @@
+package alertrules
+
+import (
+	"bytes"
+	"testing"
+	"text/template"
+)
+
+// secCheck edits the first alert of the example and returns what Check
+// reports, as "rule: message" lines.
+func secCheck(t *testing.T, edit func(r *Rule)) []string {
+	t.Helper()
+	f := parseExample(t)
+	edit(&f.Groups[1].Rules[0])
+	var out []string
+	for _, v := range Check(testSpec(), f) {
+		out = append(out, v.Key+": "+v.Message)
+	}
+	return out
+}
+
+// Prometheus expands annotations on every evaluation, so a template that
+// amplifies its output can exhaust its memory.
+func TestTemplateRejectsAmplifiers(t *testing.T) {
+	for _, b := range []string{
+		`{{$a := printf "%01000000d" 0}}{{$b := print $a $a $a $a $a $a $a $a $a $a}}{{$c := print $b $b $b $b $b $b $b $b $b $b}}{{$d := print $c $c $c $c $c $c $c $c $c $c}}{{print $d $d $d $d $d $d $d $d $d $d}}`,
+		`{{reReplaceAll "(.*)" "$1$1$1$1$1$1$1$1$1$1" (reReplaceAll "(.*)" "$1$1$1$1$1$1$1$1$1$1" (reReplaceAll "(.*)" "$1$1$1$1$1$1$1$1$1$1" (printf "%01000000d" 0)))}}`,
+		`{{range 1000000000000}}{{range 1000000000000}}x{{end}}{{end}}`,
+		`{{ printf "%01000000d" 0 }}`,
+		`{{ printf "%.100f" $value }}`,
+		`{{ printf "%*d" 1000000 0 }}`,
+		`{{ printf "%[1]*d" 1000000 }}`,
+		`{{ printf $labels.format 0 }}`,
+		`{{ print $value }}`,
+		`{{ println $value }}`,
+		`{{ $x := $value }}`,
+		`{{ $value = 1 }}`,
+		`{{ define "x" }}a{{ end }}{{ template "x" }}`,
+		`{{ block "x" . }}a{{ end }}`,
+		`{{ reReplaceAll "a" "$1$2" $labels.x }}`,
+		`{{ reReplaceAll "a" $labels.r $labels.x }}`,
+		`{{ reReplaceAll "x*" "aaaaaaaa" $labels.x }}`,
+		`{{ len ($labels.x) }}`,
+		`{{ $labels.x | js | js | js | js }}`,
+		`{{ $labels.x | printf "%x" | printf "%x" }}`,
+		`{{ with printf "%x" $labels.x }}{{ printf "%x" . }}{{ end }}`,
+	} {
+		if vs := secCheck(t, func(r *Rule) { r.Annotations["description"] = b }); len(vs) == 0 {
+			t.Errorf("Check accepted amplifying annotation %q", b)
+		}
+	}
+	// A scaled-down first payload: about 150 bytes of template expand to 1 MB.
+	small := `{{$a := printf "%01000d" 0}}{{$b := print $a $a $a $a $a $a $a $a $a $a}}{{print $b $b $b $b $b $b $b $b $b $b}}`
+	var buf bytes.Buffer
+	if err := template.Must(template.New("x").Parse(small)).Execute(&buf, nil); err != nil || buf.Len() < 1e5 {
+		t.Fatalf("the scaled-down payload expanded to %d bytes, %v", buf.Len(), err)
+	}
+}
+
+func TestTemplateAcceptsCommonAnnotations(t *testing.T) {
+	for _, text := range []string{
+		`{{ $value | humanize }}`,
+		`{{ printf "%.2f" $value }}`,
+		`{{ $labels.namespace }}`,
+		`{{ if gt $value 1.0 }}high{{ end }}`,
+		`{{ if gt $value 1.0 }}high{{ else if gt $value 0.5 }}medium{{ else }}low{{ end }}`,
+		`{{ with $labels.job }}{{ . | toUpper }}{{ else }}unknown{{ end }}`,
+		`{{ .Labels.instance }} is down; see {{ $externalURL }}`,
+		`{{ $value | humanizePercentage }} of {{ $labels.job }} in {{ $externalLabels.cluster }}`,
+		`{{ reReplaceAll "^(.*):[0-9]+$" "$1" $labels.instance }}`,
+		`{{ printf "%5.1f%%" $value }}`,
+		`{{/* a comment */}}plain text`,
+		`{{ index $labels "pod" }} and {{ len $labels }}`,
+	} {
+		if vs := secCheck(t, func(r *Rule) { r.Annotations["description"] = text }); len(vs) != 0 {
+			t.Errorf("annotation %q: Check = %v, want no violations", text, vs)
+		}
+	}
+}

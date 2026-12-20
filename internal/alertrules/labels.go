@@ -4,10 +4,8 @@ import (
 	"fmt"
 	"maps"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
-	"text/template/parse"
 	"unicode"
 
 	"github.com/ngdmquannn/configupdater/api/v1alpha1"
@@ -78,34 +76,4 @@ func characters(what, s string, multiline bool) string {
 		}
 	}
 	return ""
-}
-
-// templateDefs are the variables Prometheus defines before every
-// annotation template.
-const templateDefs = "{{$labels := .Labels}}{{$externalLabels := .ExternalLabels}}{{$externalURL := .ExternalURL}}{{$value := .Value}}"
-
-// templateFuncs are the functions an annotation may call: Prometheus's
-// template functions without query and tmpl, and Go's builtins without
-// call. The parser only checks that a name is present.
-var templateFuncs = func() map[string]any {
-	m := map[string]any{}
-	for _, name := range strings.Fields(`humanize humanize1024 humanizeDuration humanizePercentage humanizeTimestamp
-		toTime title toUpper toLower match reReplaceAll safeHtml label value sortByLabel first strvalue args
-		pathPrefix externalURL graphLink tableLink parseDuration stripPort stripDomain now
-		and or not len index slice print printf println eq ne lt le gt ge html js urlquery`) {
-		m[name] = true
-	}
-	return m
-}()
-
-var templateErrorPrefix = regexp.MustCompile(`^template: [^:]*:[0-9]+:( [0-9]+:)? ?`)
-
-// checkTemplate parses an annotation as Prometheus would and rejects
-// syntax errors and functions outside templateFuncs, such as query, which
-// would run PromQL with Prometheus's own access whenever the alert fires.
-func checkTemplate(text string) error {
-	if _, err := parse.Parse("annotation", templateDefs+text, "{{", "}}", templateFuncs); err != nil {
-		return fmt.Errorf("%s", templateErrorPrefix.ReplaceAllString(err.Error(), ""))
-	}
-	return nil
 }
