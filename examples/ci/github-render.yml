@@ -146,10 +146,11 @@ jobs:
           GIT_TOKEN: ${{ github.token }}
           SEQ: ${{ steps.render.outputs.seq }}
         run: |
-          # The read-only token, for the fetch in publish-oci.sh only.
-          auth=$(printf 'x-access-token:%s' "$GIT_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
-          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          # The read-only token, for the fetch in publish-oci.sh only. A
+          # credential helper reads it from the environment, so the token
+          # never appears in git config or the log.
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="credential.$GITHUB_SERVER_URL.helper" \
+            GIT_CONFIG_VALUE_0='!f() { echo username=x-access-token; echo "password=$GIT_TOKEN"; }; f'
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/push.XXXXXX"); export DOCKER_CONFIG
           printf '%s' "$PUSH_PASSWORD" | oras login "$REGISTRY_HOST" -u "$PUSH_USER" --password-stdin
           sh ci/publish-oci.sh . "$PUBLISH_REPO" "$MOVING_TAG" "$SEQ" "${GITHUB_SHA:0:12}"
@@ -218,10 +219,11 @@ jobs:
           TAG: ${{ steps.render.outputs.tag }}
           DIGEST: ${{ steps.render.outputs.digest }}
         run: |
-          # The write token, for git in this step only.
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
-          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          # The write token, for git in this step only. A credential helper
+          # reads it from the environment, so the token never appears in git
+          # config or the log.
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="credential.$GITHUB_SERVER_URL.helper" \
+            GIT_CONFIG_VALUE_0='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
           # A run for an older commit proposes nothing.
           git fetch --quiet origin "+refs/heads/$PUBLISH_BRANCH:refs/remotes/origin/$PUBLISH_BRANCH"
           if [ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/$PUBLISH_BRANCH")" ]; then
