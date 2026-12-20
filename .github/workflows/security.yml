@@ -188,15 +188,34 @@ jobs:
           persist-credentials: false
       - name: Find the published image
         id: image
+        # Skips only when there's no release yet, or when GHCR answers an
+        # anonymous request with 403 or 404: no package, or not public. Any
+        # other answer, such as a 5xx or no answer, fails the job.
         run: |
           tag=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
-          minor=$(echo "${tag#v}" | cut -d. -f1,2)
-          image=ghcr.io/ngdmquannn/configupdater:$minor
-          if [ -n "$tag" ] && docker buildx imagetools inspect "$image" >/dev/null 2>&1; then
-            echo "image=$image" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::no public image for the latest release ${tag:-(none)}; nothing to scan"
+          if [ -z "$tag" ]; then
+            echo "::notice::no release tag yet; nothing to scan"; exit 0
           fi
+          minor=$(echo "${tag#v}" | cut -d. -f1,2)
+          repo=ngdmquannn/configupdater
+          skip() { echo "::notice::ghcr.io/$repo:$minor answers $1 to an anonymous request; nothing to scan"; exit 0; }
+          code=$(curl -sS --proto '=https' -o "$RUNNER_TEMP/token.json" -w '%{http_code}' \
+            "https://ghcr.io/token?scope=repository:$repo:pull&service=ghcr.io")
+          case $code in
+            200) ;;
+            403 | 404) skip "$code" ;;
+            *) echo "::error::ghcr.io token request answered $code"; exit 1 ;;
+          esac
+          token=$(jq -r .token "$RUNNER_TEMP/token.json")
+          code=$(curl -sS --proto '=https' -o /dev/null -w '%{http_code}' -I \
+            -H "Authorization: Bearer $token" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+            "https://ghcr.io/v2/$repo/manifests/$minor")
+          case $code in
+            200) echo "image=ghcr.io/$repo:$minor" >> "$GITHUB_OUTPUT" ;;
+            403 | 404) skip "$code" ;;
+            *) echo "::error::ghcr.io manifest request answered $code"; exit 1 ;;
+          esac
       - name: Install trivy and grype
         if: steps.image.outputs.image
         run: |
