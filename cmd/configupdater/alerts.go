@@ -82,7 +82,11 @@ func renderAlertsCommand(args []string, stdout, stderr io.Writer) int {
 	if report(stdout, map[string][]validate.Violation{file: alertrules.Check(*a, f)}, env) > 0 {
 		return exitViolations
 	}
-	res := alertrules.Render(*a, env, f)
+	res, err := alertrules.Render(*a, env, f)
+	if err != nil {
+		printLines(stdout, file, err)
+		return exitViolations
+	}
 	files, err := alertrules.Files(h, *a, res)
 	if err != nil {
 		printLines(stdout, file, err)

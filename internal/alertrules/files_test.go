@@ -23,7 +23,7 @@ var testHeader = component.Header{
 }
 
 func TestFilesGolden(t *testing.T) {
-	files, err := Files(testHeader, testSpec(), Render(testSpec(), "dev", parseExample(t)))
+	files, err := Files(testHeader, testSpec(), mustRender(t, "dev", parseExample(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestFilesGolden(t *testing.T) {
 }
 
 func TestRuleFileOnlyGroups(t *testing.T) {
-	data, err := RuleFile(Render(testSpec(), "qc", parseExample(t)))
+	data, err := RuleFile(mustRender(t, "qc", parseExample(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestRuleFileOnlyGroups(t *testing.T) {
 // TestFilesAndRuleFileAgree checks that the file promtool reads and the
 // PrometheusRule that is deployed hold the same groups.
 func TestFilesAndRuleFileAgree(t *testing.T) {
-	r := Render(testSpec(), "prod", parseExample(t))
+	r := mustRender(t, "prod", parseExample(t))
 	files, err := Files(testHeader, testSpec(), r)
 	if err != nil {
 		t.Fatal(err)

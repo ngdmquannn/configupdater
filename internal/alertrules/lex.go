@@ -17,13 +17,19 @@ var pairs = map[byte]string{'(': "parentheses", '[': "brackets", '{': "braces"}
 
 var openerOf = map[byte]byte{')': '(', ']': '[', '}': '{'}
 
-// checkExpr reads expr with a small PromQL lexer, without parsing it. It
-// requires parentheses, brackets and braces to balance outside strings and
-// comments, so the scope wrap around expr can't be closed from inside it.
-// It also rejects __name__ regex matchers and ranges or subqueries longer
-// than maxRange, a Prometheus duration such as 7d, and subqueries with a
-// step under a minute.
+// checkExpr runs lexExpr and also rejects ranges or subqueries longer than
+// maxRange, a Prometheus duration such as 7d, and subqueries without a
+// step of at least a minute.
 func checkExpr(expr, maxRange string) error {
+	return lexExpr(expr, func(text string) error { return checkRange(text, maxRange) })
+}
+
+// lexExpr reads expr with a small PromQL lexer, without parsing it. It
+// requires parentheses, brackets and braces to balance outside strings and
+// comments, so the scope wrap around expr can't be closed from inside it,
+// and rejects __name__ regex matchers. It passes the text between each [
+// and ] to onRange, when onRange isn't nil.
+func lexExpr(expr string, onRange func(text string) error) error {
 	var (
 		stack      []byte
 		start      int  // where the innermost [ is
@@ -75,8 +81,8 @@ func checkExpr(expr, maxRange string) error {
 				return fmt.Errorf("expr has unbalanced %s", pairs[open])
 			}
 			stack = stack[:len(stack)-1]
-			if c == ']' {
-				if err := checkRange(expr[start+1:i], maxRange); err != nil {
+			if c == ']' && onRange != nil {
+				if err := onRange(expr[start+1 : i]); err != nil {
 					return err
 				}
 			}
