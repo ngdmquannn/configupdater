@@ -12,7 +12,7 @@ The source of truth for behavior is [docs/proposals/0001-configupdater.md](docs/
 
 - `README.md`: short landing page; links out instead of repeating docs
 - `docs/problem.md`, `docs/concepts.md`, `docs/faq.md`: explanation pages for users
-- `docs/lint.md`, `docs/render.md`, `docs/ci.md`: how-to pages for the CLI and the CI job
+- `docs/lint.md`, `docs/render.md`, `docs/alerts.md`, `docs/ci.md`: how-to pages for the CLI and the CI job
 - `docs/architecture.md`: the packages, the lint and render flows and CI, with a diagram
 - `docs/proposals/`: design proposals (KEP style)
 - `docs/decisions/`: decision records for changes to the proposal

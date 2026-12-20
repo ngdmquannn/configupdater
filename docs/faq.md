@@ -36,7 +36,7 @@ Revert the change in the application repository. CI publishes a new artifact wit
 
 ## Can ConfigUpdater manage config files or add workloads?
 
-Not in `v1alpha1`. It writes arguments and environment variables into containers that already exist in the base manifest. It doesn't mount configuration files, and it doesn't create or remove Deployments, CronJobs, databases or brokers. A sharded stateful service shows where that boundary bites: adding a shard means a new copy of the workload with its own shard ID and database address, and a shard map file must never take a key range away from a running shard. Those changes stay with the platform team's base manifests for now. Issues [#3](https://github.com/ngdmquannn/configupdater/issues/3) and [#4](https://github.com/ngdmquannn/configupdater/issues/4) track them for `v0.2.0`.
+Not in `v1alpha1`. It writes arguments and environment variables into containers that already exist in the base manifest. It doesn't mount configuration files, and it doesn't create or remove Deployments, CronJobs, databases or brokers. A sharded stateful service shows where that boundary bites: adding a shard means a new copy of the workload with its own shard ID and database address, and a shard map file must never take a key range away from a running shard. Those changes stay with the platform team's base manifests for now. Issues [#3](https://github.com/ngdmquannn/configupdater/issues/3) and [#4](https://github.com/ngdmquannn/configupdater/issues/4) track them in the [Later](https://github.com/ngdmquannn/configupdater/milestone/5) milestone.
 
 ## When is ConfigUpdater not the right tool yet?
 

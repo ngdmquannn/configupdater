@@ -58,4 +58,4 @@ The AGENTS.md drift list holds in full for the merge request flavor, because a p
 
 In the application-pipeline placement, the people the policy limits also edit the policy and hold the credential. Deny-by-default, base protection and "never updates images" become advisory there. In the GitOps-repository placement they hold only if the publish credential exists in that job alone.
 
-The job ships as two example scripts, `examples/ci/render-newest.sh` and `examples/ci/publish-oci.sh`, not as a supported interface. They go away when v0.2.0 ships the registry client and the controller takes over tag selection. If the controller records different header values, moving to it costs one header rewrite. Until then, every adopter carries a CI job and the credentials it needs.
+The job ships as two example scripts, `examples/ci/render-newest.sh` and `examples/ci/publish-oci.sh`, not as a supported interface. They go away when v0.3.0 ships the registry client and the controller takes over tag selection. If the controller records different header values, moving to it costs one header rewrite. Until then, every adopter carries a CI job and the credentials it needs.

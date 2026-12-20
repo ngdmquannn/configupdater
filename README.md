@@ -85,7 +85,7 @@ ConfigUpdater doesn't update images, so keep using your image updater alongside 
 
 ## Status
 
-v0.1.0 has two commands: [`configupdater lint`](docs/lint.md) checks `app-config.yaml` in CI, and [`configupdater render`](docs/render.md) writes the Component the controller would commit. Download a release archive or build from source, as [Install](docs/lint.md#install) shows. A CI job runs both commands and publishes the result as an OCI artifact or a merge request. The controller comes next, then merge requests from the controller and the Helm chart.
+From v0.2.0 the CLI has three commands: [`configupdater lint`](docs/lint.md) checks `app-config.yaml` in CI, [`configupdater render`](docs/render.md) writes the Component the controller would commit, and [`configupdater render-alerts`](docs/alerts.md) renders developers' alert rules into a PrometheusRule per environment. Download a release archive, use the `ghcr.io/ngdmquannn/configupdater` container image or build from source, as [Install](docs/lint.md#install) shows. CI jobs run the commands and publish the result as an OCI artifact or a merge request. The controller comes next, then merge requests from the controller and the Helm chart.
 
 ## Learn more
 
@@ -95,4 +95,5 @@ The docs go deeper on each part:
 - [Concepts](docs/concepts.md): AppConfig, ConfigUpdater, flag schema and guardrails
 - [FAQ](docs/faq.md): secrets, rollbacks, Helm and registries
 - [Render in CI](docs/ci.md): run lint and render from a CI job and publish to Argo CD, before the controller exists
+- [Alert rules](docs/alerts.md): from v0.2.0, render developers' Prometheus rules into one PrometheusRule per environment
 - [Proposal](docs/proposals/0001-configupdater.md): the full API, reconciliation and security model
