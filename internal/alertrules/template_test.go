@@ -97,3 +97,27 @@ func TestTemplateAcceptsCommonAnnotations(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckFormat(t *testing.T) {
+	for f, want := range map[string]string{
+		"%.2f":            "",
+		"%5.1f%%":         "",
+		"%-8s|%8s":        "",
+		"%.9e":            "",
+		"%.10f":           "float precision is limited to one digit",
+		"%.12g":           "float precision is limited to one digit",
+		"%.10s":           "",
+		"%99s":            "the widths and precisions of one format add up to 99; the limit is 16",
+		"%9s%9s":          "add up to 18; the limit is 16",
+		"%8.8s%1d":        "add up to 17; the limit is 16",
+		"%100s":           "printf widths and precisions are limited to two digits",
+		"%*d":             "must be written as numbers",
+		"%[2]s":           "must be written as numbers",
+		"%.F %.E %.G %.e": "",
+	} {
+		err := checkFormat(f)
+		if (want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), want)) {
+			t.Errorf("checkFormat(%q) = %v, want %q", f, err, want)
+		}
+	}
+}
