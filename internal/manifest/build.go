@@ -45,8 +45,8 @@ func (c *Checkout) Build(dir string) (resmap.ResMap, error) {
 
 // BuildWith builds dir with dir/app-config holding exactly files.
 func (c *Checkout) BuildWith(dir string, files map[string][]byte) (resmap.ResMap, error) {
-	target := path.Join("/", dir)
-	component := path.Join(target, ComponentDir)
+	target := path.Join("/", dir)                // nosemgrep: use-filepath-join -- Kustomize file systems take slash paths on every OS
+	component := path.Join(target, ComponentDir) // nosemgrep: use-filepath-join -- Kustomize file systems take slash paths on every OS
 	if err := c.fs.RemoveAll(component); err != nil {
 		return nil, err
 	}
@@ -54,7 +54,7 @@ func (c *Checkout) BuildWith(dir string, files map[string][]byte) (resmap.ResMap
 		return nil, err
 	}
 	for name, data := range files {
-		if err := c.fs.WriteFile(path.Join(component, name), data); err != nil {
+		if err := c.fs.WriteFile(path.Join(component, name), data); err != nil { // nosemgrep: use-filepath-join -- Kustomize file systems take slash paths on every OS
 			return nil, err
 		}
 	}
@@ -96,7 +96,7 @@ func copyCheckout(root string) (filesys.FileSystem, error) {
 		if err != nil {
 			return err
 		}
-		memPath := path.Join("/", p)
+		memPath := path.Join("/", p) // nosemgrep: use-filepath-join -- Kustomize file systems take slash paths on every OS
 		if err := mem.MkdirAll(path.Dir(memPath)); err != nil {
 			return err
 		}

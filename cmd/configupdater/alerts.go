@@ -101,6 +101,7 @@ func renderAlertsCommand(args []string, stdout, stderr io.Writer) int {
 	}
 	if create {
 		// A directory in a Git checkout; Git records no directory modes.
+		// nosemgrep: incorrect-default-permission -- a normal directory in a Git checkout, as #nosec below says
 		if err := os.Mkdir(dir, 0o755); err != nil { // #nosec G301 -- see above
 			return fail("%s: %v", a.Path, err)
 		}

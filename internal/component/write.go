@@ -49,6 +49,7 @@ func WriteDir(target string, want map[string][]byte) (changed bool, err error) {
 			return false, err
 		}
 	}
+	// nosemgrep: incorrect-default-permission -- a normal directory in a Git checkout, as #nosec below says
 	if err := os.Chmod(tmp, 0o750); err != nil { // #nosec G302 -- a normal directory in a Git checkout
 		return false, err
 	}
