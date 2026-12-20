@@ -83,6 +83,10 @@ jobs:
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.6
+          args: check
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.6
           args: release --snapshot --clean --skip=sign,publish
       # A typo in an -X name in .goreleaser.yaml fails silently, and the
       # build information Go embeds would still print a plausible line, so
@@ -97,6 +101,25 @@ jobs:
           date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)
           want="configupdater v$version (commit $commit, $date)"
           [ "$got" = "$want" ] || { echo "want $want"; exit 1; }
+      # --snapshot skips the changelog, so run again as if HEAD had a tag.
+      # GORELEASER_CURRENT_TAG names one without creating it. No token is
+      # set: with use: git the changelog comes from the local history.
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.6
+          args: release --clean --skip=sign,publish,validate,sbom
+        env:
+          GORELEASER_CURRENT_TAG: v0.0.0-dryrun
+      - name: Check the changelog
+        run: |
+          cat dist/CHANGELOG.md
+          if grep -E '^\* ([0-9a-f]+:? )?Merge (pull request|branch|remote-tracking branch) ' dist/CHANGELOG.md; then
+            echo "::error::the changelog lists merge commits"; exit 1
+          fi
+          if grep -E '^\* ([0-9a-f]+:? )?(docs|chore|test|ci|style)(\([^)]*\))?!?:' dist/CHANGELOG.md; then
+            echo "::error::the changelog lists docs, chore, test, ci or style commits"; exit 1
+          fi
+          grep -qE '^### ' dist/CHANGELOG.md || { echo "::error::the changelog has no group headings"; exit 1; }
 
   commits:
     name: Commit messages
