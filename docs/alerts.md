@@ -117,7 +117,7 @@ A rule can still read other namespaces on purpose. A rule on gateway metrics tha
 - **Alerts**: a `severity` label from `spec.alerts.severities` and a non-empty `annotations.summary`.
 - **Recording rules**: `record` starts with `spec.alerts.recordPrefix`, such as `api:`, and isn't `ALERTS` or `ALERTS_FOR_STATE`. A recording rule then can't write another team's series or Prometheus's own.
 - **Labels**: `__*`, `namespace`, `alertname`, `configupdater_*` and every label the platform sets are reserved. Any other name must match `spec.alerts.labels.allow` and not `spec.alerts.labels.deny`; `severity` on an alert needs no allow entry. Values can't contain `{{`. Routing keys on these labels, so a rule can't pick its own route.
-- **Expressions**: parentheses, brackets and braces balance outside strings and comments, so `up) or (vector(1)` can't close the wrap. A `__name__` matcher must be `=` with a string. Ranges and subquery ranges are at most `spec.alerts.maxRange`, a subquery names a resolution of at least `1m` (`[1h:5m]`, not `[1h:]`), and subqueries don't nest. These bound what one evaluation reads on the shared Prometheus.
+- **Expressions**: parentheses, brackets and braces balance outside strings and comments, so `up) or (vector(1)` can't close the wrap. A `__name__` matcher must be `=` with a string. Ranges and subquery ranges are at most `spec.alerts.maxRange`, a subquery names a resolution of at least `1m` (`[1h:5m]`, not `[1h:]`), and subqueries don't nest. A selector must name its metric: `{job=~".+"}` and `rate({job="x"}[5m])` are rejected. These bound what one evaluation reads on the shared Prometheus.
 - **Annotations**: Prometheus expands them on every evaluation with its own access, so they may only print. Print one value at a time, such as `{{ $labels.pod }}` or `{{ $value | humanize }}`, and use `if` or `with` on one value, such as `{{ if gt $value 1.5 }}`. Rejected: the functions `query`, `tmpl` and `slice`; `range`, variables, `define`, `template` and `block`; printing a map such as `$labels` or `.`; `and`, `or` and `index` inside `if` and `with`; numbers other than plain decimals such as `0.95`; `printf` widths and precisions over two digits, float precisions over one digit, `%c`, `%U`, `%#x` and `%#X`. With label values of at most 1 KiB, an annotation that passes expands to at most 64 KiB; the check rejects any whose estimate exceeds 48 KiB.
 - **Characters**: no invisible or formatting characters, line or paragraph separators, or control characters other than newline and tab in expressions and annotations.
 - **Limits**: 64 KiB per file, 32 groups, 128 rules, 4 KiB per expression, 1 KiB per label or annotation value, 16 labels and 16 annotations per rule, 256 KiB of output.
@@ -178,6 +178,31 @@ The fields of `spec.alerts`:
 
 Durations use the Prometheus format: `30s`, `5m`, `1h30m`, `7d`.
 
+### Size the group limit
+
+> **Warning**: a rule whose result grows past `limit` fails every evaluation, and neither `promtool` nor `render-alerts` can see that coming. For a recording rule, every alert that reads its series then stays inactive, with nothing firing. A recording rule `by (route, code)` on a mid-size API can pass 100 series on its own.
+
+Developers: aggregate a recording rule down to what the alert needs, such as `sum by (namespace, job)` instead of `by (route, code)`.
+
+Platform team: alert on failing rule evaluations in a rule file you own, and watch `prometheus_rule_group_last_evaluation_samples` to see a group grow:
+
+```yaml
+groups:
+  - name: rule-health
+    interval: 1m
+    rules:
+      - alert: RuleGroupEvaluationFailing
+        expr: increase(prometheus_rule_evaluation_failures_total[10m]) > 0
+        for: 15m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: Rules in group {{ $labels.rule_group }} fail to evaluate
+```
+
+`spec.alerts.labels.set` can't set `severity`, which every alert declares itself; `render-alerts` reports it as a problem with the ConfigUpdater and exits 2.
+
 In v0.2.0 the rule file comes from the repository the CI variable `ALERTS_REPO` names; `spec.alerts` has no field for it yet.
 
 ## Run render-alerts
@@ -224,6 +249,17 @@ The exit status tells your pipeline what happened:
 | 2 | A usage or I/O error, an invalid ConfigUpdater or no `spec.alerts`, such as `configupdater render-alerts: noalerts.yaml: spec.alerts is not set`. |
 
 A PromQL syntax error passes `render-alerts` and fails `promtool`, which runs before and after it in the [CI job](ci.md#render-alert-rules-in-gitlab-ci).
+
+## Where developers see problems
+
+A rule file goes through two checks after you push it, in two places:
+
+- **The application pipeline**: the `alert-rules-check` job in [`gitlab-ci.yml`](../examples/ci/gitlab-ci.yml) runs `promtool check rules --lint-fatal alert-rules.yaml` from a `prom/prometheus` image pinned by digest, in merge requests and before `publish-alert-rules`. It catches YAML and PromQL errors in your own merge request.
+- **The GitOps pipeline**: the problems `render-alerts` reports, such as labels, reserved names, ranges and template rules, show up only in the log of the render job in the GitOps project. That job fails on every scheduled run until you publish a fixed file with a higher `seq`.
+
+So the platform team should give developers read access to the render job logs of the GitOps project, or forward each failure to them. Developers can also run `render-alerts` locally against a copy of the ConfigUpdater file, as [Run render-alerts](#run-render-alerts) shows.
+
+In the CI log, a problem names the temporary file the job pulled, such as `/tmp/tmp.XXXXXX/pull/alert-rules.yaml: prod/api-alerts/ApiErrorRateHigh: label cluster is set by the platform`, not `alert-rules.yaml:`. The rest of the line is the same.
 
 ## What it writes
 
@@ -296,6 +332,7 @@ Each line below is a message `render-alerts` prints, with what to change:
 | `subquery [1h:] needs a resolution of at least 1m` | Write the step, such as `[1h:1m]`. |
 | `nested subqueries are not allowed` | Record the inner subquery as a series first. |
 | `expr has unbalanced parentheses` | Fix the brackets; a `#` comment or a string may hide one. |
+| `selector {…} has no metric name: name the metric, as in http_requests_total{…}` | Name the metric in the selector. |
 | `configupdater_skip_envs names unknown environment "prd"` | Use a name from `spec.alerts.environments`. |
 | `the rule skips every environment; delete it instead` | Delete the rule, or skip fewer environments. |
 | `annotation runbook: function "query" not defined` | Annotations can't run queries; record the value or link to a dashboard. |
