@@ -314,6 +314,130 @@ shard-1/app-config: out of date
 
 This proves that the patches match the `app-config.yaml` you pass, so it catches a hand edit in `app-config/`. It doesn't prove that the digest in the header belongs to that file: anyone who can write to the GitOps repository can edit the header, and `--check` never fetches the artifact. It doesn't check a flag schema either. [Render](render.md#keep-a-checkout-up-to-date-in-ci) lists every reason a directory can be out of date.
 
+## Render alert rules in GitLab CI
+
+v0.2.0 ships GitLab jobs that render a developer's alert rules with [`render-alerts`](alerts.md) and propose them in a merge request of their own. With `AUTO_MERGE=1`, GitLab merges that merge request once its pipeline passes. Configuration merge requests always wait for a person. [Decision 0005](decisions/0005-alert-merge-requests-merge-automatically.md) records the trade-off. There's no GitHub example yet.
+
+### How the alert jobs work
+
+The application pipeline publishes `alert-rules.yaml`, and four jobs in the GitOps project take it from there:
+
+1. **`publish-alert-rules`** (application pipeline) pushes `alert-rules.yaml` to `ALERTS_REPO` as `<ENV_PREFIX>-<pipeline IID>-<short SHA>`, with artifact type `application/vnd.ngdmquannn.configupdater.alertrules.v1+yaml`. It runs on protected branches when the file changes. The optional `trigger-render` job then starts the GitOps pipeline.
+2. **`configupdater-alerts-prod-render`** (GitOps pipeline, pull access only) runs `render-newest.sh` with `RENDER_KIND=alerts`. It picks the tag with the highest `seq`, refuses a file over 64 KiB, runs `promtool check rules --lint-fatal` on the developer's file, then `render-alerts`, then `promtool` on the rendered rules.
+3. **`configupdater-alerts-prod`** (environment `configupdater-alerts-prod`, the alerts bot's token) runs `propose-mr.sh alerts`. It commits only `**/app-alerts/kustomization.yaml` and `**/app-alerts/prometheusrule.yaml`, runs the checks of `alerts-mr-check` on that commit, and pushes `configupdater-alerts/<name>` with the title `alerts(<name>): <tag>`.
+4. **`alerts-mr-check`** runs in the pipeline of each merge request from `configupdater-alerts/<name>`. [`check-alerts-mr.sh`](../examples/ci/check-alerts-mr.sh) reads `spec.alerts.path`, `rule.name` and `rule.namespace` from the ConfigUpdater file as committed at the merge request's diff base, never from the merge request. It allows changes only to the two files in that `<path>/app-alerts/`, each starting with the header `render-alerts` writes: the fixed `kustomization.yaml` and one PrometheusRule document with that name and namespace.
+5. **`alerts-bot-check`** runs in every merge request pipeline. [`check-bot-mr.sh`](../examples/ci/check-bot-mr.sh) fails a pipeline the alerts bot started from any branch but `configupdater-alerts/<name>` for a name in `ALERTS_CU_FILES`, so the bot's merge requests can't skip `alerts-mr-check`.
+
+Both check jobs read their scripts from the merge request's diff base, never from the merge request. The jobs are in [`gitlab-render.yml`](../examples/ci/gitlab-render.yml) and [`gitlab-ci.yml`](../examples/ci/gitlab-ci.yml). Add a render and a propose job for each environment whose ConfigUpdater sets `spec.alerts`, and its name to `ALERTS_CU_FILES`.
+
+### Set the CI/CD variables
+
+Mark every variable protected and every credential masked. In the application project, next to the variables of the lint jobs:
+
+| Variable | Value |
+|---|---|
+| `ALERTS_REPO` | OCI repository for the rule file, separate from `CONFIG_REPO`, with tag immutability on: `registry.example.com/shop/api-alerts` |
+| `ALERTS_REGISTRY_USER`, `ALERTS_REGISTRY_PASSWORD` | Push access to `ALERTS_REPO` only |
+
+In the GitOps project:
+
+| Variable | Environment scope | Value |
+|---|---|---|
+| `ALERTS_REPO` | All | The same repository |
+| `CONFIG_PULL_USER`, `CONFIG_PULL_PASSWORD` | All | Pull access to `CONFIG_REPO` and `ALERTS_REPO` only |
+| `PROMTOOL_URL` | All | The `linux-amd64` Prometheus release archive of the version your cluster runs, such as `https://github.com/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.linux-amd64.tar.gz` |
+| `PROMTOOL_SHA256` | All | Its line in the release's `sha256sums.txt`; for 3.17.0, `9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427` |
+| `GITOPS_ALERTS_PUSH_TOKEN` | `configupdater-alerts-prod` | The alerts bot: a project access token on the GitOps project, role Developer, scope `write_repository`. Not the config bot's `GITOPS_PUSH_TOKEN`. |
+| `GITOPS_API_TOKEN` | `configupdater-alerts-prod` | Only with `AUTO_MERGE=1`: a token with scope `read_api` on the GitOps project. `propose-mr.sh` reads the project's merge settings with it. |
+
+The render job has no environment, so it sees only the variables scoped to all environments: the pull credential, never a token. Set these in the CI file itself, as the example does:
+
+- **`ALERTS_BOT_USER`**: the user name of the alerts bot, the one GitLab shows for its project access token
+- **`ALERTS_CU_FILES`**: `<metadata.name>=<ConfigUpdater file>` for each ConfigUpdater with `spec.alerts`, separated by spaces, such as `shop-api-prod=configupdater/prod.yaml`
+- **`ENV_PREFIX`, `CU_FILE`, `PUBLISH_BRANCH`, `CU_NAME`**: per job, as for the configuration jobs; the propose job also needs `CU_FILE`
+- **`AUTO_MERGE`**: `"1"` on the propose job to merge automatically; unset or `"0"` leaves the merge to a person
+- **`AUTO_MERGE_OPTION`**: the push option to send, `merge_request.merge_when_pipeline_succeeds` by default; newer GitLab versions also accept `merge_request.auto_merge`
+
+"Minimum role to use pipeline variables" set to "No one allowed", from [GitLab settings](#gitlab-settings), keeps a trigger or a schedule from overriding `AUTO_MERGE` or any of these.
+
+### Let alert merge requests merge automatically
+
+`AUTO_MERGE=1` is safe only with all of these, which need GitLab Premium or Ultimate. On GitLab Free, leave `AUTO_MERGE` unset: a person merges each alert merge request, and the checks still run.
+
+- **Merge checks**: in **Settings > Merge requests**, turn **Pipelines must succeed** on and **Skipped pipelines are considered successful** off. `propose-mr.sh` reads both through the API and pushes nothing otherwise.
+- **Bot-only branches**: protect `configupdater-alerts/*` with **Allowed to merge** set to **No one**, **Allowed to push and merge** set to the alerts bot, and **Allowed to force push** on.
+- **Merge rights**: on `PUBLISH_BRANCH`, **Allowed to merge** lists your maintainers and the alerts bot. The config bot never gets merge rights.
+- **CI file in another project**: in **Settings > CI/CD > General pipelines**, point **CI/CD configuration file** at a file in a project only the platform team can change, such as `.gitlab-ci.yml@platform/gitops-ci`. A merge request branch then can't drop `alerts-mr-check` or `alerts-bot-check` from its own pipeline.
+- **Review for everything else** (recommended): CODEOWNERS approval for every path outside `**/app-alerts/`, or a GitOps repository that holds only alert output.
+- **Narrow AppProject** (recommended): the Argo CD AppProject that syncs `app-alerts/` allows only `monitoring.coreos.com/PrometheusRule` in the rule namespace.
+
+Whoever holds the alerts bot's token can open a merge request that changes any path and merge it, once its pipeline passes. The CI file in another project, CODEOWNERS and the AppProject limit what that person can reach. Both push options should wait for the merge request pipeline; check the one you use on your GitLab before you rely on it.
+
+### Roll it out in order
+
+The check jobs read their scripts from the target branch, so the scripts land first:
+
+1. Copy `render-newest.sh`, `publish-oci.sh`, `propose-mr.sh`, `check-alerts-mr.sh` and `check-bot-mr.sh` into `ci/` of the GitOps repository, and merge them into `PUBLISH_BRANCH` through a reviewed merge request. Add the jobs only after that: `alerts-bot-check` runs in every merge request pipeline and fails while its script is missing from the target branch.
+2. Add `spec.alerts` to each ConfigUpdater file and merge it the same way. `alerts-mr-check` reads it from the diff base.
+3. Create the alerts bot, its token and the variables, the `configupdater-alerts-prod` protected environment and the branch protection above.
+4. Add the alert jobs to the CI file, with `AUTO_MERGE` unset, and point the project at it.
+5. Add `publish-alert-rules` to the application pipeline and push `alert-rules.yaml`. After the first pipeline, set the `process_mode` of the new resource group, as in [Run one job per environment at a time](#run-one-job-per-environment-at-a-time).
+6. Read a few alert merge requests, merge them yourself, then set `AUTO_MERGE: "1"`.
+
+### Read the alert job logs
+
+The render job of a rule file that passes, run with the stand-in registry from `test/ci-scripts` and promtool 3.17.0. The `configupdater version` line is left out, and `<tmp>` is the job's temporary directory:
+
+```text
+render-newest: rendering registry.example.com/api/api-alerts:prod-12-5b6c2d01 (sha256:...)
+Checking <tmp>/pull/alert-rules.yaml
+  SUCCESS: 3 rules found
+
+prod/app-alerts: written
+Checking /tmp/configupdater-rules.yaml
+  SUCCESS: 3 rules found
+
+TAG=prod-12-5b6c2d01
+SEQ=12
+DIGEST=sha256:...
+```
+
+A PromQL syntax error stops at the first `promtool`, before `render-alerts` runs:
+
+```text
+Checking <tmp>/pull/alert-rules.yaml
+  FAILED:
+<tmp>/pull/alert-rules.yaml: 13:15: group "api-alerts", rule 1, "ApiErrorRateHigh": could not parse expression: 1:82: parse error: unexpected end of input
+render-newest: promtool rejects registry.example.com/api/api-alerts:prod-15-1f2e3d4c
+```
+
+A policy problem stops at `render-alerts`, in the form [Run render-alerts](alerts.md#run-render-alerts) shows:
+
+```text
+<tmp>/pull/alert-rules.yaml: prod/api-alerts/ApiErrorRateHigh: label cluster is set by the platform
+```
+
+Both exit 1 and propose nothing; the developer fixes the file and pushes a higher `seq`. The propose job ends with one line, such as `propose-mr: proposed alerts(api-prod): prod-12-5b6c2d01 on configupdater-alerts/api-prod`. Its other lines and exit codes are in [Read the job log](#read-the-job-log). With `AUTO_MERGE=1` and the merge checks off, it fails with:
+
+```text
+propose-mr: AUTO_MERGE needs "Pipelines must succeed" on and "Skipped pipelines are considered successful" off in project 42; nothing pushed
+```
+
+In the merge request pipeline, the check jobs print:
+
+```text
+check-bot-mr: the alerts bot proposes configupdater-alerts/api-prod for configupdater/prod.yaml
+check-alerts-mr: 84227e1c59090c3beb6d2e0b5c3695694fb24037..3ea448cb943a4b6e7f20a5d5481e156b97c9f900 changes only prod/app-alerts
+```
+
+A commit that someone added to the branch fails `alerts-mr-check`:
+
+```text
+check-alerts-mr: not a change render-alerts makes for configupdater/prod.yaml: prod/kustomization.yaml
+```
+
+A hand edit inside `app-alerts/`, such as another `metadata.namespace`, fails with `check-alerts-mr: prod/app-alerts/prometheusrule.yaml isn't what render-alerts writes`. A bot merge request from another branch fails `alerts-bot-check` with `check-bot-mr: the alerts bot may only open merge requests from configupdater-alerts/<name> for a <name> in ALERTS_CU_FILES, not from feature/x`. Both scripts exit 0 when the check passes, 1 when it fails and 2 on a usage or Git error.
+
 ## What v0.1.0 lacks next to the controller
 
 The CI job applies the same validation and policy as the controller will, but v0.1.0 doesn't have:
