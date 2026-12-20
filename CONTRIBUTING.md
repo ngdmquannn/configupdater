@@ -36,6 +36,8 @@ The script builds the CLI for the node, pushes `test/e2e/gitops` as an OCI artif
 - **`unchanged`**: runs both scripts again with no new AppConfig. `publish-oci.sh` must print `already holds this tree; nothing pushed`, and the gitops tags and the `dev` digest stay the same.
 - **`ordering`**: pushes seqs 9 and 10, then a late `dev-3-3333333`. The job must render `dev-10-<rev>` and roll out `--e2e-message=v1`. Then it renders the late seq 3 and runs `publish-oci.sh` with `TAG_SEQ` 3, which must leave `dev` on seq 10.
 - **`tie`**: pushes `dev-11-1111111` and `dev-11-2222222`. `render-newest.sh` must exit 1 and nothing publishes. Then `dev-12-<rev>` rolls forward.
+- **`job`**: publishes `dev-13-<rev>` with whichever of `v1.yaml` and `v2.yaml` changes the Job's args. Argo CD must re-create the Job with a new uid, and it must complete and log `args: --v=2 --e2e-message=v1` (or `v2`). A hard refresh without a change must leave the same Job in place.
+- **`cronjob`**: publishes `v2.yaml` as `dev-14-<rev>`, so the CronJob's template must carry `--e2e-message=v2`. The CronJob doesn't fire during a run, so the case starts Job `configupdater-e2e-cron-14` from it with `kubectl create job --from`. That Job must log `args: --v=2 --e2e-message=v2`.
 
 The node has no `git`, so the cases run `publish-oci.sh` with `PUBLISH_WITHOUT_GIT=1`. The git mode that production uses is covered by `test/ci-scripts/run.sh`, which `hack/verify.sh scripts` runs without a cluster. To add a case, write a `case_<name>` function in the Cases section of `hack/e2e/kind.sh` and add its name to `all_cases`.
 

@@ -34,6 +34,9 @@
 #   unchanged  a second run of the same AppConfig pushes nothing
 #   ordering   seqs 9, 10 and a late 3 render 10; seq 3 never moves dev
 #   tie        two tags with seq 11 are rejected; v2 as seq 12 rolls forward
+#   job        seq 13 changes the args, so Argo CD re-creates and re-runs the
+#              Force Job; a sync without a change doesn't re-run it
+#   cronjob    v2 as seq 14 reaches the CronJob's template and the next Job
 # Each case leaves Argo CD synced to a newer seq than it found, so the next
 # can publish. A case that leaves Argo CD unable to sync goes last and says
 # so. Cleanup on exit proves that only names outside this run remain: every
@@ -473,7 +476,7 @@ render_tag() {
 }
 
 # Cases. Add case_<name> functions here and their names to all_cases.
-all_cases="publish update denied unchanged ordering tie"
+all_cases="publish update denied unchanged ordering tie job cronjob"
 
 # case_publish renders v1 into a checkout that has a .git directory, as a CI
 # checkout does, and publishes it.
@@ -543,6 +546,49 @@ case_tie() {
   push_appconfig "$root/test/e2e/app-config/v2.yaml" 11 2222222
   expect_rejected "two tags have the highest seq"
   publish 12 "$root/test/e2e/app-config/v2.yaml" '["--v=2","--e2e-message=v2"]'
+}
+
+# case_job publishes an AppConfig that changes the args. Argo CD deletes
+# and re-creates the Force=true Job, which runs again with the new args. A
+# sync without a change must leave the finished Job alone. It publishes
+# whichever of v1 and v2 the Job doesn't run, so it works after any case.
+case_job() {
+  job_uid=$(job_field configupdater-e2e-job '{.metadata.uid}')
+  job_msg=v1
+  [ "$(job_field configupdater-e2e-job '{.spec.template.spec.containers[?(@.name=="app")].args}')" != '["--v=2","--e2e-message=v1"]' ] || job_msg=v2
+  publish 13 "$root/test/e2e/app-config/$job_msg.yaml" "[\"--v=2\",\"--e2e-message=$job_msg\"]"
+  # Argo CD can report Healthy before the re-created Job finishes, so wait
+  # for the new uid, then for the Job to complete.
+  job_deadline=$(($(date +%s) + 120))
+  while :; do
+    job_new=$(job_field configupdater-e2e-job '{.metadata.uid}' 2>/dev/null) || job_new=""
+    [ -z "$job_new" ] || [ "$job_new" = "$job_uid" ] || break
+    [ "$(date +%s)" -lt "$job_deadline" ] || fail "Job configupdater-e2e-job was not re-created within 120s"
+    sleep 2
+  done
+  log "ok: Job configupdater-e2e-job was re-created"
+  job_done configupdater-e2e-job
+  expect "Job args" "[\"--v=2\",\"--e2e-message=$job_msg\"]" \
+    "$(job_field configupdater-e2e-job '{.spec.template.spec.containers[?(@.name=="app")].args}')"
+  expect "Job log" "args: --v=2 --e2e-message=$job_msg" "$(job_log configupdater-e2e-job)"
+  sync_to "$digest"
+  expect "Job uid after a sync without a change" "$job_new" "$(job_field configupdater-e2e-job '{.metadata.uid}')"
+}
+
+# case_cronjob publishes v2. The CronJob's template gets the new args, and a
+# Job started from it now runs with them. The CronJob itself never fires
+# during a run, so the case starts the Job by hand, with the managed-by label.
+case_cronjob() {
+  publish 14 "$root/test/e2e/app-config/v2.yaml" '["--v=2","--e2e-message=v2"]'
+  expect "CronJob args" '["--v=2","--e2e-message=v2"]' \
+    "$(cron_field '{.spec.jobTemplate.spec.template.spec.containers[?(@.name=="app")].args}')"
+  in_node sh -c 'set -eu; k="kubectl --kubeconfig /etc/kubernetes/admin.conf -n $1"
+    $k create job "$2" --from=cronjob/configupdater-e2e-cron --dry-run=client -o yaml |
+      $k label --local -f - app.kubernetes.io/managed-by="$3" -o yaml |
+      $k create -f - >/dev/null' sh "$E2E_PREFIX" configupdater-e2e-cron-14 "$label"
+  log "started Job configupdater-e2e-cron-14 from the CronJob"
+  job_done configupdater-e2e-cron-14
+  expect "Job log" "args: --v=2 --e2e-message=v2" "$(job_log configupdater-e2e-cron-14)"
 }
 
 # is_case NAME: NAME is listed in all_cases and case_NAME is a shell function.
