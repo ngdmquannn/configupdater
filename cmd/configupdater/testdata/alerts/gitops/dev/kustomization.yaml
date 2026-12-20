@@ -1,4 +1,0 @@
-# The monitoring Application builds this directory; render-alerts writes
-# app-alerts/ next to it.
-resources:
-  - app-alerts

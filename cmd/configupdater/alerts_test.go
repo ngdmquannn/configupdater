@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	alertsConfig = "testdata/alerts/configupdater.yaml"
-	alertsRules  = "testdata/alerts/api.yaml"
-	alertsGitops = "testdata/alerts/gitops"
+	alertsConfig = "../../examples/alerts/configupdater-dev.yaml"
+	alertsRules  = "../../examples/alerts/alert-rules.yaml"
+	alertsGitops = "../../examples/alerts/gitops"
 )
 
 func renderAlerts(t *testing.T, cfg, gitops, rules string, extra ...string) (int, string, string) {
@@ -68,8 +68,10 @@ func TestRenderAlertsPolicyProblem(t *testing.T) {
 	if code != exitViolations || !strings.Contains(stdout, "api.yaml: dev/api-alerts/ApiErrorRateHigh: label cluster is set by the platform\n") {
 		t.Fatalf("exit %d, stdout %q", code, stdout)
 	}
-	if _, err := os.Stat(filepath.Join(gitops, "dev", "app-alerts")); !os.IsNotExist(err) {
-		t.Errorf("app-alerts was written despite a problem: %v", err)
+	written, _ := os.ReadFile(filepath.Join(gitops, "dev", "app-alerts", "prometheusrule.yaml"))
+	committed, _ := os.ReadFile(filepath.Join(alertsGitops, "dev", "app-alerts", "prometheusrule.yaml"))
+	if len(committed) == 0 || string(written) != string(committed) {
+		t.Error("app-alerts was rewritten despite a problem")
 	}
 }
 

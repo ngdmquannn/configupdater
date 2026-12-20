@@ -8,9 +8,13 @@ import (
 	"testing"
 )
 
+// exampleDir holds the rule file every test here starts from, and what
+// render-alerts writes from it for dev and prod.
+const exampleDir = "../../examples/alerts"
+
 func readExample(t *testing.T) []byte {
 	t.Helper()
-	data, err := os.ReadFile("testdata/alert-rules.yaml")
+	data, err := os.ReadFile(exampleDir + "/alert-rules.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

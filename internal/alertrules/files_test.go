@@ -1,7 +1,6 @@
 package alertrules
 
 import (
-	"flag"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,8 +11,6 @@ import (
 
 	"github.com/ngdmquannn/configupdater/internal/component"
 )
-
-var update = flag.Bool("update", false, "rewrite testdata/golden")
 
 var testHeader = component.Header{
 	Source:        "registry.example.com/api/alert-rules:dev-12-abcdef12",
@@ -30,19 +27,16 @@ func TestFilesGolden(t *testing.T) {
 	if len(files) != 2 {
 		t.Fatalf("files = %d, want kustomization.yaml and prometheusrule.yaml", len(files))
 	}
+	// The committed example is the golden output: testSpec and testHeader
+	// match examples/alerts/configupdater-dev.yaml and its header.
 	for name, data := range files {
-		golden := filepath.Join("testdata", "golden", "dev", name)
-		if *update {
-			if err := os.WriteFile(golden, data, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
+		golden := filepath.Join(exampleDir, "gitops", "dev", Dir, name)
 		want, err := os.ReadFile(golden)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if string(data) != string(want) {
-			t.Errorf("%s differs from %s (run go test -update):\n%s", name, golden, data)
+			t.Errorf("%s differs from %s (regenerate it with render-alerts):\n%s", name, golden, data)
 		}
 	}
 	if strings.Contains(string(files["kustomization.yaml"]), "skipped") {

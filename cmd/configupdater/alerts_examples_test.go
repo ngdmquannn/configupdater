@@ -8,13 +8,13 @@ import (
 // with the header values its committed tree records and expects nothing
 // to change.
 func TestExamplesAlertsUpToDate(t *testing.T) {
-	gitops := copyTree(t, "../../examples/alerts/gitops")
+	gitops := copyTree(t, alertsGitops)
 	for _, env := range []string{"dev", "prod"} {
 		code, stdout, stderr := runCmd(t, "render-alerts",
 			"--config", "../../examples/alerts/configupdater-"+env+".yaml", "--gitops", gitops,
 			"--source", "registry.example.com/api/alert-rules:"+env+"-12-abcdef12",
 			"--digest", "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-			"../../examples/alerts/alert-rules.yaml")
+			alertsRules)
 		want := env + "/app-alerts: unchanged"
 		if env == "dev" {
 			want += " (1 rule skipped in dev)"
