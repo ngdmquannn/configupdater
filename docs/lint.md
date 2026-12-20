@@ -63,7 +63,7 @@ docker run --rm -v "$PWD:/work" -w /work \
   ghcr.io/ngdmquannn/configupdater@<digest> lint app-config.yaml
 ```
 
-In GitLab CI, set `entrypoint: [""]`. Otherwise the runner passes the job's shell to `configupdater` and the job fails before the script runs. The image starts from an empty base and adds a few pinned Alpine packages: musl, the CA certificates and busybox. So the script gets `/bin/sh` and the busybox commands, such as `cat`, `sed`, `awk` and `grep`:
+In GitLab CI, set `entrypoint: [""]`. Otherwise the runner passes the job's shell to `configupdater` and the job fails before the script runs. The image starts from an empty base and adds a few Alpine 3.25 packages: musl, the CA certificates and busybox. So the script gets `/bin/sh` and the busybox commands, such as `cat`, `sed`, `awk` and `grep`:
 
 ```yaml
 lint-app-config:
