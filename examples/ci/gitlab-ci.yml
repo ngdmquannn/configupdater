@@ -1,5 +1,7 @@
 # Jobs to add to an application's .gitlab-ci.yml.
 #
+# REGISTRY_HOST             registry host the oras login jobs sign in to, such
+#                           as registry.example.com
 # CONFIG_REPO               OCI repository for app-config artifacts; turn on tag
 #                           immutability for it in your registry
 # IMAGE                     image repository built by the existing build job
@@ -29,6 +31,8 @@ variables:
   APPCONFIG_TYPE: application/vnd.ngdmquannn.configupdater.appconfig.v1+yaml
   FLAGSCHEMA_TYPE: application/vnd.ngdmquannn.configupdater.flagschema.v1+json
   ALERTRULES_TYPE: application/vnd.ngdmquannn.configupdater.alertrules.v1+yaml
+  # The same promtool the GitOps pipeline runs; keep the versions in step.
+  PROMTOOL_IMAGE: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
 
 # Download the CLI and check it before extracting anything.
 .configupdater-cli:
@@ -41,6 +45,13 @@ variables:
     # Show which build runs in the job log. The command exists from v0.1.1,
     # so an older archive doesn't fail the job here.
     - configupdater version || true
+
+# The oras image's entrypoint is the oras binary. The Docker executor keeps
+# an image's entrypoint, so clear it and let the runner start its shell.
+.oras:
+  image:
+    name: $ORAS_IMAGE
+    entrypoint: [""]
 
 # The existing build job runs only when code changes. GitLab rules have no
 # negation, so list the code paths instead of excluding app-config.yaml.
@@ -88,7 +99,7 @@ flag-schema:
 
 attach-flag-schema:
   stage: publish
-  image: $ORAS_IMAGE
+  extends: .oras
   needs: [build-image, flag-schema]
   rules:
     - if: $CI_COMMIT_REF_PROTECTED == "true"
@@ -104,7 +115,7 @@ attach-flag-schema:
 
 publish-app-config:
   stage: publish
-  image: $ORAS_IMAGE
+  extends: .oras
   needs: [lint-app-config]
   rules:
     - if: $CI_COMMIT_REF_PROTECTED == "true"
@@ -117,12 +128,28 @@ publish-app-config:
         --artifact-type "$APPCONFIG_TYPE"
         "app-config.yaml:$APPCONFIG_TYPE"
 
-# Optional: publish the application's alert rules. The GitOps pipeline
-# checks them with configupdater render-alerts and promtool, so this job
-# only tags them the same way as the AppConfig: the highest seq wins.
+# Optional: check alert-rules.yaml with promtool in every pipeline that
+# changes it, merge requests included, so PromQL and YAML errors show up
+# here. The platform's rules (labels, scope, templates) are checked later by
+# configupdater render-alerts in the GitOps pipeline.
+alert-rules-check:
+  stage: test
+  image:
+    name: $PROMTOOL_IMAGE
+    entrypoint: [""]
+  rules:
+    - if: $ALERTS_REPO
+      changes: [alert-rules.yaml]
+  script:
+    - promtool check rules --lint-fatal alert-rules.yaml
+
+# Optional: publish the application's alert rules once promtool passes. The
+# GitOps pipeline checks them again with promtool and render-alerts, so this
+# job only tags them the same way as the AppConfig: the highest seq wins.
 publish-alert-rules:
   stage: publish
-  image: $ORAS_IMAGE
+  extends: .oras
+  needs: [alert-rules-check]
   rules:
     - if: $CI_COMMIT_REF_PROTECTED == "true" && $ALERTS_REPO
       changes: [alert-rules.yaml]

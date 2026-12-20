@@ -220,7 +220,7 @@ desc=$(printf '%s: `%s:%s`\\nDigest: `%s`\\nGitOps commit: %s\\n\\nChanged direc
 if [ "$auto" = 1 ]; then
   # The merge waits for a pipeline only if the project says so.
   (umask 077 && printf 'PRIVATE-TOKEN: %s\n' "$GITOPS_API_TOKEN" >"$work/api-header")
-  curl -fsS --proto =https -H "@$work/api-header" "$CI_API_V4_URL/projects/$GITOPS_PROJECT_ID" >"$work/project" ||
+  curl -fsS --max-time 30 --retry 3 --proto =https -H "@$work/api-header" "$CI_API_V4_URL/projects/$GITOPS_PROJECT_ID" >"$work/project" ||
     { err "can't read the settings of project $GITOPS_PROJECT_ID from the GitLab API"; exit 2; }
   # Split the JSON at every { and ,. A key then starts a line; a string
   # can't, because a quote inside it is escaped. A missing or repeated key
