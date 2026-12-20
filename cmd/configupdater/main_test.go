@@ -39,7 +39,7 @@ func TestRunUnknownCommand(t *testing.T) {
 
 func TestUsageListsVersion(t *testing.T) {
 	_, _, stderr := runCmd(t)
-	if !strings.Contains(stderr, "commands: lint, render, version\n") {
+	if !strings.Contains(stderr, "commands: lint, render, render-alerts, version\n") {
 		t.Errorf("stderr = %q, want the command list", stderr)
 	}
 	if strings.Contains(stderr, "-version") || strings.Contains(stderr, "help") {

@@ -1,0 +1,118 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"path/filepath"
+
+	"github.com/ngdmquannn/configupdater/api/v1alpha1"
+	"github.com/ngdmquannn/configupdater/internal/alertrules"
+	"github.com/ngdmquannn/configupdater/internal/component"
+	"github.com/ngdmquannn/configupdater/internal/manifest"
+	"github.com/ngdmquannn/configupdater/internal/validate"
+)
+
+const renderAlertsUsage = `usage: configupdater render-alerts --config FILE --gitops DIR [--source REF] [--digest SHA] FILE
+
+Renders FILE, a Prometheus rule file, into <spec.alerts.path>/app-alerts/
+inside the GitOps checkout --gitops: one PrometheusRule for the environment
+of the ConfigUpdater in --config. Every expression is limited to
+spec.alerts.namespace and rules that skip the environment are left out.
+Nothing is written if any check fails. render-alerts never
+reads spec.targets, and render never reads spec.alerts.
+Exit status: 0 written or unchanged, 1 problems found, 2 usage or I/O error.
+`
+
+func renderAlertsCommand(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("render-alerts", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { fmt.Fprint(stderr, renderAlertsUsage) }
+	configPath := fs.String("config", "", "ConfigUpdater file")
+	gitops := fs.String("gitops", "", "GitOps checkout to write into")
+	source := fs.String("source", localSource, "artifact reference recorded in the header")
+	digest := fs.String("digest", "", "artifact digest recorded in the header")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
+		return exitUsage
+	}
+	fail := func(format string, args ...any) int { return usageErrorFor(stderr, "render-alerts", format, args...) }
+	if *configPath == "" || *gitops == "" || fs.NArg() != 1 {
+		return fail("render-alerts needs --config, --gitops and one rule file")
+	}
+	file := fs.Arg(0)
+
+	cuData, err := readLimited(*configPath)
+	if err != nil {
+		return fail("%v", err)
+	}
+	cu, err := v1alpha1.Load(cuData)
+	if err != nil {
+		return fail("%s: %v", *configPath, err)
+	}
+	a := cu.Spec.Alerts
+	if a == nil {
+		return fail("%s: spec.alerts is not set", *configPath)
+	}
+	env := cu.Spec.Environment
+	h := component.Header{Source: *source, Digest: *digest, ConfigUpdater: cu.Metadata.Namespace + "/" + cu.Metadata.Name, Environment: env}
+	if _, err := h.Comment(); err != nil {
+		return fail("%v", err)
+	}
+	dir, err := alertsDir(*gitops, a.Path)
+	if err != nil {
+		return fail("%v", err)
+	}
+
+	data, err := readLimited(file)
+	if err != nil {
+		return fail("%v", err)
+	}
+	f, err := alertrules.Parse(data)
+	if err != nil {
+		printLines(stdout, file, err)
+		return exitViolations
+	}
+	if report(stdout, map[string][]validate.Violation{file: alertrules.Check(*a, f)}, env) > 0 {
+		return exitViolations
+	}
+	res := alertrules.Render(*a, env, f)
+	files, err := alertrules.Files(h, *a, res)
+	if err != nil {
+		printLines(stdout, file, err)
+		return exitViolations
+	}
+	changed, err := component.WriteDir(filepath.Join(dir, alertrules.Dir), files)
+	if err != nil {
+		return fail("%s: %v", a.Path, err)
+	}
+	state := "unchanged"
+	if changed {
+		state = "written"
+	}
+	switch n := len(res.Skipped); n {
+	case 0:
+	case 1:
+		state += " (1 rule skipped in " + env + ")"
+	default:
+		state += fmt.Sprintf(" (%d rules skipped in %s)", n, env)
+	}
+	fmt.Fprintf(stdout, "%s: %s\n", displayPath(a.Path+"/"+alertrules.Dir), state)
+	return exitOK
+}
+
+// alertsDir returns gitops/path after checking that it is a directory
+// inside the checkout that neither is nor passes through a symlink.
+func alertsDir(gitops, path string) (string, error) {
+	dirs, err := manifest.Targets(gitops, path)
+	if err != nil {
+		return "", fmt.Errorf("spec.alerts.path: %w", err)
+	}
+	if len(dirs) != 1 || dirs[0] != path {
+		return "", fmt.Errorf("spec.alerts.path %q must name one directory", path)
+	}
+	return filepath.Join(gitops, filepath.FromSlash(path)), nil
+}
