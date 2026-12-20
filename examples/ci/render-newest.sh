@@ -13,8 +13,9 @@
 # the highest seq, compared as a number, and pulls that tag by digest. Then
 # it prints configupdater version on stderr, runs configupdater lint and
 # configupdater render, and prints TAG=<tag>, SEQ=<seq without leading
-# zeros> and DIGEST=<AppConfig manifest digest> on success. The header of every app-config/kustomization.yaml records
-# CONFIG_REPO:<tag> and that digest.
+# zeros> and DIGEST=<AppConfig manifest digest> on success. The header of
+# every app-config/kustomization.yaml records CONFIG_REPO:<tag> and that
+# digest.
 #
 # Two tags with the highest seq fail the job; publish a higher seq to go on.
 # A tie below it doesn't matter. One tag with a huge seq pins the

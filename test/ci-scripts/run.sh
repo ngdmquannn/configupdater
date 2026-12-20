@@ -182,6 +182,8 @@ render dev "$t/gitops" "$t/cu.yaml"
 unset STUB_NO_VERSION
 want_rc 0
 want_out "TAG=dev-1-aaaaaaa"
+want_out 'unknown command "version"'
+want_log "configupdater version"
 want_log "configupdater render"
 
 start "render stops when lint finds problems"

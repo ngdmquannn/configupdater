@@ -58,15 +58,16 @@ signs:
 
 # Release notes from the local git log: no token, so the dry run in CI
 # renders them too. Each line may start with the commit hash, hence the
-# optional hash in every pattern. Merge commits and docs, chore, test, ci
-# and style commits are left out; the rest is grouped by commit type, and
-# each commit goes to the first group that matches.
+# optional hash in every pattern. Merge commits, including the one GitHub
+# makes to test a pull request, are left out, and so are docs, chore,
+# test, ci and style commits. The rest is grouped by commit type, and each
+# commit goes to the first group that matches.
 changelog:
   use: git
   sort: asc
   filters:
     exclude:
-      - '^(?:[0-9a-f]+ )?Merge (pull request|branch|remote-tracking branch) '
+      - '^(?:[0-9a-f]+ )?Merge '
       - '^(?:[0-9a-f]+ )?(docs|chore|test|ci|style)(\([^)]*\))?!?:'
   groups:
     - title: Security fixes

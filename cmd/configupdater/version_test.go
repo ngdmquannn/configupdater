@@ -160,6 +160,17 @@ func TestRunVersionHelp(t *testing.T) {
 	}
 }
 
+func TestRunVersionUnknownFlag(t *testing.T) {
+	code, stdout, stderr := runCmd(t, "version", "-bogus")
+	if code != exitUsage || stdout != "" {
+		t.Fatalf("exit %d, stdout %q; want 2 and no stdout", code, stdout)
+	}
+	if !strings.Contains(stderr, "flag provided but not defined: -bogus") ||
+		!strings.Contains(stderr, "usage: configupdater version") {
+		t.Errorf("stderr = %q, want the flag error and version usage", stderr)
+	}
+}
+
 func TestOtherCommandsRejectVersionFlag(t *testing.T) {
 	if code, _, _ := runCmd(t, "lint", "--version"); code != exitUsage {
 		t.Errorf("lint --version: exit %d, want 2", code)

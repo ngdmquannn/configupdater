@@ -112,11 +112,15 @@ jobs:
           GORELEASER_CURRENT_TAG: v0.0.0-dryrun
       - name: Check the changelog
         run: |
-          cat dist/CHANGELOG.md
-          if grep -E '^\* ([0-9a-f]+:? )?Merge (pull request|branch|remote-tracking branch) ' dist/CHANGELOG.md; then
+          # Every line is indented, so a commit subject can't act as a
+          # workflow command.
+          sed 's/^/  /' dist/CHANGELOG.md
+          merges=$(grep -E '^\* ([0-9a-f]+:? )?Merge ' dist/CHANGELOG.md || true)
+          noise=$(grep -E '^\* ([0-9a-f]+:? )?(docs|chore|test|ci|style)(\([^)]*\))?!?:' dist/CHANGELOG.md || true)
+          if [ -n "$merges" ]; then
             echo "::error::the changelog lists merge commits"; exit 1
           fi
-          if grep -E '^\* ([0-9a-f]+:? )?(docs|chore|test|ci|style)(\([^)]*\))?!?:' dist/CHANGELOG.md; then
+          if [ -n "$noise" ]; then
             echo "::error::the changelog lists docs, chore, test, ci or style commits"; exit 1
           fi
           grep -qE '^### ' dist/CHANGELOG.md || { echo "::error::the changelog has no group headings"; exit 1; }
