@@ -89,6 +89,32 @@ jobs:
             prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c \
             check rules --lint-fatal /rules/alert-rules.yaml /rules/rules-dev.yaml /rules/rules-prod.yaml
 
+  # The GitLab example jobs run the examples/ci scripts in Alpine, where sed,
+  # awk and the rest are busybox. Run their tests there too, with only what
+  # the example jobs install (curl is stubbed). JavaScript actions don't run
+  # in an Alpine container, so check out on the runner and use docker run.
+  # Run from /tmp, so Git in the container never opens the mounted checkout,
+  # which another user owns.
+  scripts-alpine:
+    name: Scripts on Alpine
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      # The ALPINE_IMAGE of examples/ci/gitlab-render.yml.
+      IMAGE: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the image matches the example jobs
+        run: |
+          grep -qF "ALPINE_IMAGE: $IMAGE" examples/ci/gitlab-render.yml
+      - name: Run test/ci-scripts in Alpine
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /tmp "$IMAGE" \
+            sh -c 'apk add --no-cache -q git && /src/test/ci-scripts/run.sh'
+
   # The Release workflow only runs on a tag, so rehearse it here: a mistake
   # in it then fails a pull request instead of a release.
   release:
