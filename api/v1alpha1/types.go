@@ -50,6 +50,8 @@ type Spec struct {
 	Targets     []Target  `json:"targets"`
 	Interval    string    `json:"interval,omitempty"`
 	Suspend     bool      `json:"suspend,omitempty"`
+	// Alerts renders developer alert rules; nil leaves alerts alone.
+	Alerts *Alerts `json:"alerts,omitempty"`
 }
 
 // Source is the OCI repository that holds AppConfig artifacts.

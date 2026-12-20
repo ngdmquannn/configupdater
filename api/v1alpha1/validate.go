@@ -65,6 +65,9 @@ func (cu *ConfigUpdater) Validate() error {
 	for i, t := range s.Targets {
 		problems = append(problems, t.problems(fmt.Sprintf("spec.targets[%d]", i))...)
 	}
+	if s.Alerts != nil {
+		problems = append(problems, s.Alerts.problems(s.Environment)...)
+	}
 	if len(problems) == 0 {
 		return nil
 	}

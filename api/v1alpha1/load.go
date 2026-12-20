@@ -35,6 +35,9 @@ func (cu *ConfigUpdater) Default() {
 	if cu.Spec.Interval == "" {
 		cu.Spec.Interval = "2m"
 	}
+	if a := cu.Spec.Alerts; a != nil && a.MinInterval == "" {
+		a.MinInterval = DefaultMinInterval
+	}
 	for i := range cu.Spec.Targets {
 		for j := range cu.Spec.Targets[i].Workloads {
 			w := &cu.Spec.Targets[i].Workloads[j]
