@@ -1,5 +1,7 @@
-# Keeps Go modules and the pinned GitHub Actions current. Pull requests go
-# to develop, grouped weekly, with Conventional Commits subjects.
+# Keeps Go modules, the pinned GitHub Actions and the image's base image
+# current. Pull requests go to develop, grouped weekly, with Conventional
+# Commits subjects. The scanners hack/install-scanner.sh pins are bumped by
+# hand.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -29,4 +31,20 @@ updates:
       include: scope
     groups:
       actions:
+        patterns: ["*"]
+
+  # The base image in build/Dockerfile, pinned by digest. Dependabot reads
+  # every file in /build whose name contains "Dockerfile".
+  - package-ecosystem: docker
+    directory: /build
+    target-branch: develop
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      images:
         patterns: ["*"]
