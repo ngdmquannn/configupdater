@@ -118,6 +118,9 @@ variables:
   image: $ALPINE_IMAGE
   stage: deploy
   interruptible: false
+  # A registry or GitLab API that hangs would otherwise hold the
+  # resource_group, and every schedule would queue behind it.
+  timeout: 15m
   variables:
     # publish-oci.sh and propose-mr.sh need enough history to tell a
     # retried job for an older commit from a commit off the branch.
@@ -235,6 +238,12 @@ variables:
 # developer's file and on the rendered rules.
 .configupdater-alerts-render:
   extends: .configupdater-mr-render
+  # Only when ALERTS_REPO is set, so a pipeline that renders config only
+  # doesn't fail on every schedule.
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - if: $ALERTS_REPO && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $PUBLISH_BRANCH && $CI_PIPELINE_SOURCE =~ /^(push|schedule|trigger|web)$/
   variables:
     RENDER_KIND: alerts
     RULE_FILE: /tmp/configupdater-rules.yaml
@@ -251,6 +260,12 @@ variables:
 # pipelines are considered successful" is off.
 .configupdater-alerts-merge-request:
   extends: .configupdater-propose
+  # Only when ALERTS_REPO is set, so a pipeline that renders config only
+  # doesn't fail on every schedule.
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: never
+    - if: $ALERTS_REPO && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $PUBLISH_BRANCH && $CI_PIPELINE_SOURCE =~ /^(push|schedule|trigger|web)$/
   script:
     - |
       GITOPS_PUSH_TOKEN=$GITOPS_ALERTS_PUSH_TOKEN GITOPS_PROJECT_ID=$CI_PROJECT_ID \
@@ -310,6 +325,7 @@ configupdater-alerts-prod:
 .configupdater-mr-check:
   image: $ALPINE_IMAGE
   stage: test
+  timeout: 10m
   variables:
     GIT_DEPTH: "0"
   before_script:

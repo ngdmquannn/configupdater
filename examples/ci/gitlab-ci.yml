@@ -46,6 +46,13 @@ variables:
     # so an older archive doesn't fail the job here.
     - configupdater version || true
 
+# The oras image's entrypoint is the oras binary. The Docker executor keeps
+# an image's entrypoint, so clear it and let the runner start its shell.
+.oras:
+  image:
+    name: $ORAS_IMAGE
+    entrypoint: [""]
+
 # The existing build job runs only when code changes. GitLab rules have no
 # negation, so list the code paths instead of excluding app-config.yaml.
 #
@@ -92,7 +99,7 @@ flag-schema:
 
 attach-flag-schema:
   stage: publish
-  image: $ORAS_IMAGE
+  extends: .oras
   needs: [build-image, flag-schema]
   rules:
     - if: $CI_COMMIT_REF_PROTECTED == "true"
@@ -108,7 +115,7 @@ attach-flag-schema:
 
 publish-app-config:
   stage: publish
-  image: $ORAS_IMAGE
+  extends: .oras
   needs: [lint-app-config]
   rules:
     - if: $CI_COMMIT_REF_PROTECTED == "true"
@@ -141,7 +148,7 @@ alert-rules-check:
 # job only tags them the same way as the AppConfig: the highest seq wins.
 publish-alert-rules:
   stage: publish
-  image: $ORAS_IMAGE
+  extends: .oras
   needs: [alert-rules-check]
   rules:
     - if: $CI_COMMIT_REF_PROTECTED == "true" && $ALERTS_REPO

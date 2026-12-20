@@ -693,7 +693,7 @@ export AUTO_MERGE=1
 propose alerts shop-api-prod release-7-abcdef0
 unset AUTO_MERGE
 want_rc 0
-want_log "curl -fsS --proto =https -H @"
+want_log "curl -fsS --max-time 30 --retry 3 --proto =https -H @"
 want_log "curl-header PRIVATE-TOKEN: api-secret"
 want_log "push-option merge_request.merge_when_pipeline_succeeds"
 case $(cat "$STUB_REGISTRY/log") in *" https://git.example.com/api/v4/projects/42"*) ;; *) bad "no call to the project API" ;; esac
