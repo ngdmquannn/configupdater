@@ -83,7 +83,47 @@ jobs:
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.6
+          args: check
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.6
           args: release --snapshot --clean --skip=sign,publish
+      # A typo in an -X name in .goreleaser.yaml fails silently, and the
+      # build information Go embeds would still print a plausible line, so
+      # check for the snapshot's own version, commit and commit date.
+      - name: Check the version the snapshot binary prints
+        run: |
+          got=$(dist/configupdater_linux_amd64_v1/configupdater version)
+          echo "$got"
+          echo "$got" | grep -qE '^configupdater v[^ ]+ \(commit [0-9a-f]{12}, [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z\)$'
+          version=$(jq -r .version dist/metadata.json)
+          commit=$(git rev-parse --short=12 HEAD)
+          date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ)
+          want="configupdater v$version (commit $commit, $date)"
+          [ "$got" = "$want" ] || { echo "want $want"; exit 1; }
+      # --snapshot skips the changelog, so run again as if HEAD had a tag.
+      # GORELEASER_CURRENT_TAG names one without creating it. No token is
+      # set: with use: git the changelog comes from the local history.
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.6
+          args: release --clean --skip=sign,publish,validate,sbom
+        env:
+          GORELEASER_CURRENT_TAG: v0.0.0-dryrun
+      - name: Check the changelog
+        run: |
+          # Every line is indented, so a commit subject can't act as a
+          # workflow command.
+          sed 's/^/  /' dist/CHANGELOG.md
+          merges=$(grep -E '^\* ([0-9a-f]+:? )?Merge ' dist/CHANGELOG.md || true)
+          noise=$(grep -E '^\* ([0-9a-f]+:? )?(docs|chore|test|ci|style)(\([^)]*\))?!?:' dist/CHANGELOG.md || true)
+          if [ -n "$merges" ]; then
+            echo "::error::the changelog lists merge commits"; exit 1
+          fi
+          if [ -n "$noise" ]; then
+            echo "::error::the changelog lists docs, chore, test, ci or style commits"; exit 1
+          fi
+          grep -qE '^### ' dist/CHANGELOG.md || { echo "::error::the changelog has no group headings"; exit 1; }
 
   commits:
     name: Commit messages

@@ -11,10 +11,11 @@
 #
 # From the tags matching ^<ENV_PREFIX>-[0-9]{1,18}-[0-9a-f]{7,40}$ it picks
 # the highest seq, compared as a number, and pulls that tag by digest. Then
-# it runs configupdater lint and configupdater render, and prints TAG=<tag>,
-# SEQ=<seq without leading zeros> and DIGEST=<AppConfig manifest digest> on
-# success. The header of every app-config/kustomization.yaml records
-# CONFIG_REPO:<tag> and that digest.
+# it prints configupdater version on stderr, runs configupdater lint and
+# configupdater render, and prints TAG=<tag>, SEQ=<seq without leading
+# zeros> and DIGEST=<AppConfig manifest digest> on success. The header of
+# every app-config/kustomization.yaml records CONFIG_REPO:<tag> and that
+# digest.
 #
 # Two tags with the highest seq fail the job; publish a higher seq to go on.
 # A tie below it doesn't matter. One tag with a huge seq pins the
@@ -88,6 +89,9 @@ if [ -L "$file" ] || [ ! -f "$file" ]; then
   err "$config_repo:$tag has no regular file app-config.yaml"; exit 1
 fi
 
+# Show which build checks the file. Before v0.1.1 configupdater had no
+# version command, so a failure here doesn't stop the job.
+configupdater version >&2 || true
 # configupdater exits 0, 1 or 2; exit passes its status on.
 configupdater lint "$file" || exit
 configupdater render --config "$cu_file" --gitops "$gitops_dir" \
