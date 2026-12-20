@@ -12,8 +12,13 @@ builds:
       - CGO_ENABLED=0
     flags:
       - -trimpath
+    # configupdater version prints these. The date is the commit's, so a
+    # rebuild of the same commit prints the same line.
     ldflags:
       - -s -w
+      - -X main.version=v{{ .Version }}
+      - -X main.commit={{ .FullCommit }}
+      - -X main.date={{ .CommitDate }}
     goos: [linux, darwin]
     goarch: [amd64, arm64]
     mod_timestamp: "{{ .CommitTimestamp }}"
