@@ -52,18 +52,23 @@ dockers_v2:
       - "v{{ .Version }}"
       - "{{ .Major }}.{{ .Minor }}"
     platforms: [linux/amd64, linux/arm64]
-    labels: &image_labels
-      org.opencontainers.image.title: configupdater
-      org.opencontainers.image.description: The ConfigUpdater CLI, which checks app-config.yaml and renders it into a GitOps checkout.
-      org.opencontainers.image.source: https://github.com/ngdmquannn/configupdater
-      org.opencontainers.image.url: https://github.com/ngdmquannn/configupdater
-      org.opencontainers.image.licenses: Apache-2.0
-      org.opencontainers.image.version: "v{{ .Version }}"
-      org.opencontainers.image.revision: "{{ .FullCommit }}"
-      org.opencontainers.image.created: "{{ .CommitDate }}"
+    extra_files: [LICENSE]
+    labels:
+      <<: &image_annotations
+        org.opencontainers.image.title: configupdater
+        org.opencontainers.image.description: The ConfigUpdater CLI, which checks app-config.yaml and renders it into a GitOps checkout.
+        org.opencontainers.image.source: https://github.com/ngdmquannn/configupdater
+        org.opencontainers.image.url: https://github.com/ngdmquannn/configupdater
+        org.opencontainers.image.licenses: Apache-2.0
+        org.opencontainers.image.version: "v{{ .Version }}"
+        org.opencontainers.image.revision: "{{ .FullCommit }}"
+        org.opencontainers.image.created: "{{ .CommitDate }}"
+      # goreleaser reads both from the FROM line of the Dockerfile.
+      org.opencontainers.image.base.name: "{{ .BaseImage }}"
+      org.opencontainers.image.base.digest: "{{ .BaseImageDigest }}"
     # The image index carries them too: GHCR reads the description and the
     # source of a multi-arch package from there.
-    annotations: *image_labels
+    annotations: *image_annotations
     # BuildKit writes an SPDX SBOM attestation into the image index, so the
     # cosign signature on the index digest covers it. The scanner image is
     # pinned here instead of the sbom option's unpinned default. A snapshot
