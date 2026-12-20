@@ -40,6 +40,38 @@ archives:
 sboms:
   - artifacts: archive
 
+# One multi-arch image from the linux binaries above, pushed to GHCR in the
+# same step that builds it. A snapshot loads one image per platform into the
+# local Docker instead, tagged with a -amd64 or -arm64 suffix. There's no
+# latest tag: pin the image by digest.
+dockers_v2:
+  - ids: [configupdater]
+    dockerfile: build/Dockerfile
+    images: [ghcr.io/ngdmquannn/configupdater]
+    tags:
+      - "v{{ .Version }}"
+      - "{{ .Major }}.{{ .Minor }}"
+    platforms: [linux/amd64, linux/arm64]
+    labels: &image_labels
+      org.opencontainers.image.title: configupdater
+      org.opencontainers.image.description: The ConfigUpdater CLI, which checks app-config.yaml and renders it into a GitOps checkout.
+      org.opencontainers.image.source: https://github.com/ngdmquannn/configupdater
+      org.opencontainers.image.url: https://github.com/ngdmquannn/configupdater
+      org.opencontainers.image.licenses: Apache-2.0
+      org.opencontainers.image.version: "v{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .CommitDate }}"
+    # The image index carries them too: GHCR reads the description and the
+    # source of a multi-arch package from there.
+    annotations: *image_labels
+    # BuildKit writes an SPDX SBOM attestation into the image index, so the
+    # cosign signature on the index digest covers it. The scanner image is
+    # pinned here instead of the sbom option's unpinned default. A snapshot
+    # loads images into Docker, which keeps no attestations.
+    sbom: false
+    flags:
+      - "{{ if not .IsSnapshot }}--attest=type=sbom,generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430{{ end }}"
+
 checksum:
   name_template: checksums.txt
   algorithm: sha256
@@ -55,6 +87,17 @@ signs:
       - --bundle=${signature}
       - --yes
       - ${artifact}
+
+# Sign the pushed image index with a keyless cosign signature, by digest so
+# the signature can't follow a moved tag. The index lists the SBOM
+# attestations, so the signature covers them too. Each tag is one artifact,
+# so the same digest is signed once per tag.
+docker_signs:
+  - cmd: cosign
+    args:
+      - sign
+      - --yes
+      - ${artifact}@${digest}
 
 # Release notes from the local git log: no token, so the dry run in CI
 # renders them too. Each line may start with the commit hash, hence the

@@ -13,6 +13,7 @@ jobs:
     permissions:
       contents: write # create the GitHub release
       id-token: write # keyless cosign signature
+      packages: write # push the image to ghcr.io
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,9 +33,28 @@ jobs:
         run: |
           hack/install-syft.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # Docker's own buildx, with a docker-container builder: the default
+      # docker driver can't push a multi-platform image unless Docker uses
+      # the containerd image store. The BuildKit image is pinned by digest;
+      # keep it in step with the Release dry run in ci.yml. No QEMU: the
+      # Dockerfile only copies the binaries in.
+      - name: Set up the image builder
+        run: >-
+          docker buildx create --use --name configupdater
+          --driver docker-container
+          --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      # Last before goreleaser, so no earlier step runs with the credential
+      # Docker stores. The token is the job's own and expires with it.
+      - name: Log in to ghcr.io
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.6
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Log out of ghcr.io
+        if: always()
+        run: docker logout ghcr.io
