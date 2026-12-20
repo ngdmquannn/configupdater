@@ -1,0 +1,27 @@
+# Selects a Job and a CronJob. Both run container app, so both get the
+# AppConfig's workloads.app settings.
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: ConfigUpdater
+metadata:
+  name: batch-dev
+  namespace: configupdater-system
+spec:
+  source:
+    repository: registry.example.com/batch/batch-config
+    tagPattern: '^dev-(?P<seq>[0-9]+)-(?P<rev>[0-9a-f]{8})$'
+  environment: dev
+  writeBack:
+    repository: https://git.example.com/batch/batch-gitops.git
+    branch: dev
+    mode: Direct
+    credentials:
+      secretRef:
+        name: batch-gitops-write
+  policy:
+    allowFlags: ["log-*"]
+    allowEnv: ["LOG_*"]
+  targets:
+    - path: dev
+      workloads:
+        - {kind: Job, name: migrate, container: app}
+        - {kind: CronJob, nameSelector: "night*", container: app}

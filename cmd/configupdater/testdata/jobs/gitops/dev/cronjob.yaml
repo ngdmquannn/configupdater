@@ -1,0 +1,27 @@
+# The sidecar comes first, so the patch must target containers/1 under
+# jobTemplate. The initContainer named app proves render ignores init
+# containers; Kubernetes itself would reject the duplicate name.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nightly
+spec:
+  schedule: "0 2 * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          initContainers:
+            - name: app
+              image: registry.example.com/batch/app:dev
+              args: ["wait"]
+          containers:
+            - name: proxy
+              image: registry.example.com/batch/proxy:dev
+            - name: app
+              image: registry.example.com/batch/app:dev
+              args: ["report", "--v=2"]
+              env:
+                - name: TZ
+                  value: UTC

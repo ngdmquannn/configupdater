@@ -1,0 +1,8 @@
+apiVersion: configupdater.ngdmquannn.github.io/v1alpha1
+kind: AppConfig
+workloads:
+  app:
+    flags:
+      log-format: json
+    env:
+      LOG_LEVEL: debug
