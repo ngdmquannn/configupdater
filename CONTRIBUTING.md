@@ -21,7 +21,14 @@ For anything larger than a typo, open an issue before you send a pull request. T
 hack/e2e/kind.sh run
 ```
 
-The script builds the CLI for the node, pushes `test/e2e/gitops` as an OCI artifact, and waits until Argo CD syncs it and the Deployment runs with `--v=2`. Its AppProject allows only the run's `gitops` repository, and a `repository` Secret holds the settings for that URL. Setup also checks that the AppProject refuses an Application for the run's `app-config` repository. Then it runs the cases in order, each from the state the one before left:
+The base tree also holds a Job and a CronJob that print their arguments. They run `public.ecr.aws/docker/library/redis:8.10.1-alpine` with `imagePullPolicy: Never`, so the image must already be on the node. The script never pulls it; on a fresh cluster, load it once:
+
+```sh
+docker pull public.ecr.aws/docker/library/redis:8.10.1-alpine
+kind load docker-image public.ecr.aws/docker/library/redis:8.10.1-alpine --name argo-oci-test
+```
+
+The script builds the CLI for the node, pushes `test/e2e/gitops` as an OCI artifact, and waits until Argo CD syncs it and the Deployment runs with `--v=2`. The Job must complete and log `args: --v=2`. The app must be Healthy while the CronJob hasn't run yet. The Job carries `argocd.argoproj.io/sync-options: Force=true`, so Argo CD re-creates it whenever its arguments change. Its AppProject allows only the run's `gitops` repository, and a `repository` Secret holds the settings for that URL. Setup also checks that the AppProject refuses an Application for the run's `app-config` repository. Then it runs the cases in order, each from the state the one before left:
 
 - **`publish`**: pushes `test/e2e/app-config/v1.yaml` as AppConfig `dev-1-<rev>`, then runs `examples/ci/render-newest.sh` and `examples/ci/publish-oci.sh` in the node. Once Argo CD syncs the new digest, the Deployment and its newest pod must run with `--e2e-message=v1`. The published tree must have no `.git` and pass `configupdater render --check` without flags.
 - **`update`**: does the same with `v2.yaml` as `dev-2-<rev>` and expects `--e2e-message=v2`.
@@ -38,6 +45,7 @@ Settings are environment variables with defaults, listed at the top of the scrip
 
 - **`E2E_NODE`**: the kind node container, `argo-oci-test-control-plane` by default
 - **`E2E_REGISTRY`**: the registry as the node sees it, `argo-oci-reg:5000` by default
+- **`E2E_JOB_IMAGE`**: an image with `sh` for the Job and CronJob, already on the node
 - **`E2E_CASES`**: the cases to run after setup, for example `E2E_CASES=""` for setup and cleanup only
 - **`E2E_KEEP`**: set to `1` to leave everything in place for debugging, then run `hack/e2e/kind.sh cleanup`
 

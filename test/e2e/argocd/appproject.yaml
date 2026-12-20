@@ -16,3 +16,7 @@ spec:
   namespaceResourceWhitelist:
     - group: apps
       kind: Deployment
+    - group: batch
+      kind: Job
+    - group: batch
+      kind: CronJob
