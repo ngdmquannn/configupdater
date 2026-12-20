@@ -7,24 +7,6 @@
 # step for vulnerabilities.
 
 misconfigurations:
-  # Kubernetes manifests that aren't ConfigUpdater's own: Go test fixtures,
-  # and the application Deployment in the sample GitOps repository, which
-  # stays minimal so the example shows only the Component ConfigUpdater
-  # writes. Neither is deployed.
-  - id: KSV-0014
-    paths:
-      - cmd/configupdater/testdata/jobs/gitops/dev/cronjob.yaml
-      - cmd/configupdater/testdata/jobs/gitops/dev/job.yaml
-      - examples/sharded-server/gitops/shard-1/deployment.yaml
-    statement: test fixture or sample application manifest, never deployed
-    expired_at: 2027-06-30
-  - id: KSV-0118
-    paths:
-      - cmd/configupdater/testdata/jobs/gitops/dev/cronjob.yaml
-      - cmd/configupdater/testdata/jobs/gitops/dev/job.yaml
-      - examples/sharded-server/gitops/shard-1/deployment.yaml
-    statement: test fixture or sample application manifest, never deployed
-    expired_at: 2027-06-30
   # build/pins.Dockerfile only holds image pins for Dependabot; nothing
   # builds or runs it.
   - id: DS-0002

@@ -24,4 +24,4 @@ if grep -qiE '^(co-authored-by:.*(claude|copilot|gpt|cursor|anthropic|openai)|.*
   status=1
 fi
 
-exit $status
+exit "$status"

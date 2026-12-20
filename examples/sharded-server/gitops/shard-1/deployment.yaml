@@ -16,12 +16,21 @@ spec:
         app.kubernetes.io/name: arena
         app.kubernetes.io/instance: shard-1
     spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: server
           image: registry.example.com/game/arena-server:dev
           envFrom:
             - secretRef:
                 name: shard-1        # DATABASE_URL, SERVER_KEY, ARENA_* secrets
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
           command: ["/app/arena-server"]
           # Owned by the platform team: infrastructure arguments only.
           args:
