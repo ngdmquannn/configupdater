@@ -10,7 +10,9 @@ func TestLoadRejectsInvalidSpec(t *testing.T) {
 	cases := map[string][2]string{
 		"name and selector":        {workload, "{kind: Deployment, name: api, nameSelector: 'a*', container: api}"},
 		"no name":                  {workload, "{kind: Deployment, container: api}"},
-		"bad kind":                 {workload, "{kind: Job, name: api, container: api}"},
+		"bad kind":                 {workload, "{kind: ReplicaSet, name: api, container: api}"},
+		"lowercase kind":           {workload, "{kind: job, name: api, container: api}"},
+		"kind with group":          {workload, "{kind: batch/Job, name: api, container: api}"},
 		"no container":             {workload, "{kind: Deployment, name: api}"},
 		"name twice":               {workload, "{kind: Deployment, name: api, container: api, render: {argTemplate: ['--{name}={name}']}}"},
 		"no value":                 {workload, "{kind: Deployment, name: api, container: api, render: {argTemplate: ['--{name}']}}"},
@@ -50,5 +52,18 @@ func TestLoadNoTargets(t *testing.T) {
 	doc := minimal[:strings.Index(minimal, "  targets:")] + "  targets: []\n"
 	if _, err := Load([]byte(doc)); err == nil || !strings.Contains(err.Error(), "targets") {
 		t.Fatalf("Load = %v, want an error about targets", err)
+	}
+}
+
+func TestLoadAcceptsJobKinds(t *testing.T) {
+	for _, kind := range []string{"Job", "CronJob"} {
+		doc := strings.Replace(minimal, "{kind: Deployment, name: api, container: api}", "{kind: "+kind+", name: api, container: api}", 1)
+		if doc == minimal {
+			t.Fatal("workload not found in minimal")
+		}
+		cu, err := Load([]byte(doc))
+		if err != nil || cu.Spec.Targets[0].Workloads[0].Kind != kind {
+			t.Errorf("Load(kind %s) = %v", kind, err)
+		}
 	}
 }
