@@ -1,6 +1,7 @@
 package v1alpha1
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 
@@ -35,8 +36,10 @@ func (cu *ConfigUpdater) Default() {
 	if cu.Spec.Interval == "" {
 		cu.Spec.Interval = "2m"
 	}
-	if a := cu.Spec.Alerts; a != nil && a.MinInterval == "" {
-		a.MinInterval = DefaultMinInterval
+	if a := cu.Spec.Alerts; a != nil {
+		a.MinInterval = cmp.Or(a.MinInterval, DefaultMinInterval)
+		a.MaxRange = cmp.Or(a.MaxRange, DefaultMaxRange)
+		a.Limit = cmp.Or(a.Limit, DefaultLimit)
 	}
 	for i := range cu.Spec.Targets {
 		for j := range cu.Spec.Targets[i].Workloads {
