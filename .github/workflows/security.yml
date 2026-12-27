@@ -35,12 +35,12 @@ jobs:
         if: matrix.language == 'go'
         with:
           go-version-file: go.mod
-      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
           queries: security-extended
-      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
 
@@ -118,7 +118,7 @@ jobs:
           "$RUNNER_TEMP/scanners/trivy" fs --scanners vuln,secret,misconfig
           --ignorefile .trivyignore.yaml
           --format sarif --output "$RUNNER_TEMP/trivy-fs.sarif" .
-      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/trivy-fs.sarif
           category: trivy-fs
@@ -155,7 +155,7 @@ jobs:
           --config "$RUNNER_TEMP/scanners/opengrep-rules"
           --sarif-output "$RUNNER_TEMP/opengrep.sarif"
           --json-output "$RUNNER_TEMP/opengrep.json" .
-      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/opengrep.sarif
           category: opengrep
@@ -231,7 +231,7 @@ jobs:
           --scanners vuln,secret --image-config-scanners misconfig,secret
           --ignorefile .trivyignore.yaml
           --format sarif --output "$RUNNER_TEMP/trivy-image.sarif" "$IMAGE"
-      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: steps.image.outputs.image
         with:
           sarif_file: ${{ runner.temp }}/trivy-image.sarif
