@@ -23,7 +23,7 @@ ARG ALPINE_PACKAGES="alpine-baselayout-data alpine-keys alpine-release busybox b
 # target one, so the arm64 image builds on an amd64 runner without QEMU.
 # --no-scripts, because the build platform can't run the target's busybox.
 # nosemgrep: avoid-platform-with-from -- the build platform on purpose, so the arm64 image needs no QEMU
-FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS rootfs
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS rootfs
 ARG ALPINE_PACKAGES
 ARG TARGETARCH
 # After the packages, do what busybox's install script would: link every
